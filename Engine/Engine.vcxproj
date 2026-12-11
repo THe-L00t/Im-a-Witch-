@@ -67,22 +67,31 @@
     <ClInclude Include="Core\Input.h" />
     <ClInclude Include="Core\Timer.h" />
     <ClInclude Include="Core\Window.h" />
-    <ClInclude Include="Graphics\Camera.h" />
-    <ClInclude Include="Graphics\D3D12Helpers.h" />
-    <ClInclude Include="Graphics\GraphicsDevice.h" />
-    <ClInclude Include="Graphics\Mesh.h" />
-    <ClInclude Include="Graphics\Shader.h" />
+    <ClInclude Include="Core\CommandLine.h" />
+    <ClInclude Include="RHI\D3D12Helpers.h" />
+    <ClInclude Include="RHI\Device.h" />
+    <ClInclude Include="Anim\Animation.h" />
+    <ClInclude Include="Render\Diorama.h" />
+    <ClInclude Include="Render\Heightfield.h" />
+    <ClInclude Include="Render\InstanceGrid.h" />
+    <ClInclude Include="Render\Mesh.h" />
+    <ClInclude Include="Render\Renderer.h" />
+    <ClInclude Include="..\Shaders\Shared.hlsli" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Core\Application.cpp" />
+    <ClCompile Include="Core\CommandLine.cpp" />
     <ClCompile Include="Core\Common.cpp" />
     <ClCompile Include="Core\Input.cpp" />
     <ClCompile Include="Core\Timer.cpp" />
     <ClCompile Include="Core\Window.cpp" />
-    <ClCompile Include="Graphics\Camera.cpp" />
-    <ClCompile Include="Graphics\GraphicsDevice.cpp" />
-    <ClCompile Include="Graphics\Mesh.cpp" />
-    <ClCompile Include="Graphics\Shader.cpp" />
+    <ClCompile Include="RHI\Device.cpp" />
+    <ClCompile Include="Anim\Animation.cpp" />
+    <ClCompile Include="Render\Diorama.cpp" />
+    <ClCompile Include="Render\Heightfield.cpp" />
+    <ClCompile Include="Render\InstanceGrid.cpp" />
+    <ClCompile Include="Render\Mesh.cpp" />
+    <ClCompile Include="Render\Renderer.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -1,0 +1,37 @@
+// StandInMeshes.h — 엔진 시험용 대역 메시 (코드로 생성).
+// 기준: 기획/목업/모델링목업/모델링규칙_v3.md, 셰이딩목업 s1_src (색·구성).
+//  - 식물: 사실적 형태 (잎·풀잎은 한 장씩 메시, 빌보드·알파 컷아웃 없음). 실제 식물은 사용자 디자인 → Blender → glTF.
+//  - 식물 외(집·소품·인물): 애니풍 형태 + 셀 셰이딩 + 외곽선 (사용자 지시 2026-12-12).
+// 좌표: 왼손, y 위, 앞(인물) +z. 목업(Blender, z 위)의 (x, y, z)는 여기서 (x, z, y).
+#pragma once
+
+#include "../Engine/Render/Mesh.h"
+
+namespace witch::StandIn
+{
+    enum class GrassKind { Rye, Poa, Fescue };     // 호밀풀 · 포아풀 · 김의털
+    MeshData GrassTussock(GrassKind kind, float height, uint32_t seed);
+    MeshData Rush(uint32_t seed);                  // 골풀 (개울가)
+    MeshData Daisy(uint32_t seed);
+    MeshData Buttercup(uint32_t seed);
+    MeshData Harebell(uint32_t seed);
+    MeshData Clover(uint32_t seed);
+    MeshData LeafLitter(uint32_t seed);            // 참나무 아래 낙엽 한 무더기 (지름 약 1m)
+
+    struct OakParams
+    {
+        float height = 6.6f, crownRadius = 3.0f, trunkHeight = 1.6f;
+        uint32_t seed = 3;
+        // 이 상자(나무 기준 좌표) 안에는 잔가지·잎을 두지 않는다 (집 피하기). min.x > max.x 이면 없음.
+        DirectX::XMFLOAT3 avoidMin{ 1, 1, 1 }, avoidMax{ 0, 0, 0 };
+    };
+    MeshData OakWood(const OakParams& p);           // 줄기·가지 (닫힌 고체)
+    MeshData OakLeaves(const OakParams& p);         // 잎 한 장씩, 정점색 = 빛 받는 정도, 법선 = 잎덩이 방향 85%
+
+    // 소품 (애니풍)
+    MeshData SteppingStone(uint32_t seed);
+    MeshData Rock(uint32_t seed, float radius);
+    MeshData MushroomStalk();
+    MeshData MushroomCap();
+    MeshData OrientedBox(const DirectX::XMFLOAT3& center, const DirectX::XMFLOAT3& size, float yawRad);
+}

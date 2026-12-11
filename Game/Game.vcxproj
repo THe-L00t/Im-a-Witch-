@@ -53,10 +53,10 @@
     <Link>
       <SubSystem>Windows</SubSystem>
     </Link>
-    <PostBuildEvent>
-      <Command>xcopy /Y /I /E /Q "$(SolutionDir)Shaders" "$(OutDir)Shaders\" &gt;nul</Command>
-      <Message>셰이더를 실행 파일 옆으로 복사</Message>
-    </PostBuildEvent>
+    <PreBuildEvent>
+      <Command>call "$(ProjectDir)..\tools\compile_shaders.cmd" "$(OutDir)Shaders" $(Configuration)</Command>
+      <Message>셰이더 컴파일 (DXC, SM 6.6)</Message>
+    </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -79,14 +79,26 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="WitchApp.h" />
+    <ClInclude Include="GameClock.h" />
+    <ClInclude Include="StandInMeshes.h" />
+    <ClInclude Include="WitchGame.h" />
+    <ClInclude Include="WitchModel.h" />
+    <ClInclude Include="WorldGen.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="GameClock.cpp" />
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="WitchApp.cpp" />
+    <ClCompile Include="StandInMeshes.cpp" />
+    <ClCompile Include="WitchGame.cpp" />
+    <ClCompile Include="WitchModel.cpp" />
+    <ClCompile Include="WorldGen.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\Shaders\Basic.hlsl" />
+    <None Include="..\Shaders\Common.hlsli" />
+    <None Include="..\Shaders\Mesh.hlsl" />
+    <None Include="..\Shaders\Post.hlsl" />
+    <None Include="..\Shaders\Terrain.hlsl" />
+    <None Include="..\tools\compile_shaders.cmd" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Engine\Engine.vcxproj">

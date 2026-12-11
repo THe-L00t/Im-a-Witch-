@@ -5,7 +5,7 @@
 
 namespace witch::dx
 {
-    inline UINT64 AlignUp(UINT64 v, UINT64 a) { return (v + a - 1) & ~(a - 1); }
+    inline UINT64 AlignUp(UINT64 v, UINT64 a) { return (v + a - 1) / a * a; }
 
     inline D3D12_HEAP_PROPERTIES HeapProps(D3D12_HEAP_TYPE type)
     {
@@ -16,7 +16,7 @@ namespace witch::dx
         return p;
     }
 
-    inline D3D12_RESOURCE_DESC BufferDesc(UINT64 size)
+    inline D3D12_RESOURCE_DESC BufferDesc(UINT64 size, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE)
     {
         D3D12_RESOURCE_DESC d{};
         d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -27,6 +27,7 @@ namespace witch::dx
         d.Format = DXGI_FORMAT_UNKNOWN;
         d.SampleDesc.Count = 1;
         d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        d.Flags = flags;
         return d;
     }
 

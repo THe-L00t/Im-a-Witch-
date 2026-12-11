@@ -1,0 +1,150 @@
+// Renderer.h — 디오라마 큐브 렌더러.
+//
+// 프레임 순서 (셰이딩 기준: 기획/목업/셰이딩목업/안내.md, s1_src/lib4.py toon(), post_s1.py):
+//   1. 보이는 인스턴스 모으기 (큐브와 겹치는 격자 칸만) → 메시·재질별로 묶어 업로드 영역에 행렬 기록.
+//      뼈대 캐릭터는 뼈 행렬도 업로드 영역에 쓰고 부위마다 한 번씩 그린다.
+//   2. 그림자: 해(밤에는 달) 방향 직교 그림자 맵 하나. 큐브 범위에 딱 맞추고 텍셀 단위로 고정해 떨림 없음
+//   3. 본 패스: 색(HDR) + 깊은 그늘색(AO 띠용) 두 타깃.
+//      지형 윗면 → 큐브 옆면 단면 벽(물층 포함) → 수면 → 인스턴스·캐릭터 → 외곽선(집·소품·인물만)
+//      모든 픽셀은 큐브 밖이면 버린다. 닫힌 고체는 잘린 자리에 뒷면을 단면색으로 칠해 단면을 채운다.
+//   4. AO(화면공간) → 합성(하늘·AO 띠, 표시 공간) → 블룸(1/4) → 마무리 보정(분할톤·리프트·비네트) → 백버퍼
+#pragma once
+
+#include "../Core/Common.h"
+#include "../../Shaders/Shared.hlsli"
+#include "Mesh.h"
+#include "InstanceGrid.h"
+#include "Diorama.h"
+#include "Heightfield.h"
+
+namespace witch
+{
+    namespace rhi { class Device; }
+
+    struct Lighting
+    {
+        DirectX::XMFLOAT3 lightDir{ 0, -1, 0 };      // 빛이 나아가는 방향 (해 또는 달)
+        float             lightIntensity = 1.25f;    // 빛값 = intensity × ndl × 그림자 + ambient (경계 0.40)
+        float             ambient = 0.22f;
+        DirectX::XMFLOAT3 litColor{ 1.07f, 1.0f, 0.90f };   // 빛 받는 면 곱 (목업 LIT)
+        DirectX::XMFLOAT3 shadeColor{ 1, 1, 1 };     // 그늘 쪽 곱
+        DirectX::XMFLOAT3 skyTop{ 0.24f, 0.38f, 0.72f }, skyMid{ 0.6f, 0.69f, 0.85f }, skyBottom{ 0.88f, 0.78f, 0.68f };
+        float             dayFactor = 1.0f;
+    };
+
+    struct ModelPart
+    {
+        uint32_t mesh = 0;
+        uint32_t material = 0;
+    };
+
+    // 뼈대로 움직이는 캐릭터 한 명: 월드 행렬 + 부위들 + 이번 프레임 뼈 행렬
+    struct SkinnedDraw
+    {
+        Instance                              transform;   // rows만 쓰고 mesh·material은 무시
+        const std::vector<ModelPart>*         parts = nullptr;
+        const std::vector<DirectX::XMFLOAT4>* boneRows = nullptr;   // 뼈마다 3행
+    };
+
+    struct SceneView
+    {
+        const DioramaCube*           cube = nullptr;
+        const DioramaCamera*         camera = nullptr;
+        const InstanceGrid*          world = nullptr;
+        const std::vector<Instance>* dynamicInstances = nullptr;   // 움직이는 소품 등
+        const std::vector<SkinnedDraw>* skinned = nullptr;         // 주인공·NPC
+        Lighting lighting;
+        float    time = 0.0f;
+    };
+
+    struct RenderStats
+    {
+        uint32_t visibleInstances = 0;
+        uint32_t drawCalls = 0;
+        uint64_t triangles = 0;
+    };
+
+    class Renderer
+    {
+    public:
+        void Initialize(rhi::Device& device, const std::wstring& shaderDir);
+        void Shutdown();
+        void Resize(uint32_t width, uint32_t height);
+
+        uint32_t AddMesh(const MeshData& data);                  // 메시 번호
+        const MeshHandle& Mesh(uint32_t id) const { return m_meshes[id]; }
+        uint32_t AddMaterial(const gpu::GpuMaterial& material); // 재질 번호
+        const gpu::GpuMaterial& Material(uint32_t id) const { return m_materials[id]; }
+
+        // 지형 지정. 큐브 크기로 지형 격자·단면 벽 크기가 정해진다.
+        // waterLevel·groundColor는 높이맵과 같은 크기 (수면 높이, 지면 색 RGBA8 선형).
+        void SetTerrain(const Heightfield& heightfield, float cubeHalfSize,
+                        const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor);
+
+        // Device::BeginFrame이 연 명령 목록에 한 프레임을 기록한다 (백버퍼까지).
+        void Render(ID3D12GraphicsCommandList* cl, const SceneView& view);
+        const RenderStats& Stats() const { return m_stats; }
+        uint32_t debugView = 0;   // 0 보통, 1 AO, 2 AO 띠
+
+    private:
+        struct DrawBatch
+        {
+            uint32_t mesh, material, flags;
+            uint32_t instanceByteOffset, instanceCount;
+            uint32_t bonesByteOffset;
+        };
+
+        struct Target
+        {
+            ComPtr<ID3D12Resource> resource;
+            D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+            uint32_t srv = 0xFFFFFFFF;
+            uint32_t width = 0, height = 0;
+        };
+
+        void CreateRootSignature();
+        void CreatePipelines(const std::wstring& shaderDir);
+        void CreateTargets();
+        void ReleaseTargets();
+        void MakeTarget(Target& t, DXGI_FORMAT format, uint32_t w, uint32_t h);
+        void FreeTarget(Target& t);
+        void BuildBatches(const SceneView& view);
+        void ComputeShadowMatrix(const SceneView& view, DirectX::XMFLOAT4X4& out, float& texelWorld) const;
+        void DrawBatches(ID3D12GraphicsCommandList* cl, bool shadowPass);
+        void DrawTerrain(ID3D12GraphicsCommandList* cl, bool shadowPass);
+        void FullscreenPass(ID3D12GraphicsCommandList* cl, ID3D12PipelineState* pso, Target& dst,
+                            uint32_t source = 0, uint32_t pass = 0);
+
+        rhi::Device* m_device = nullptr;
+        ComPtr<ID3D12RootSignature> m_rootSignature;
+        ComPtr<ID3D12PipelineState> m_psoMesh, m_psoMeshSolid, m_psoOutline, m_psoShadow,
+                                    m_psoTerrain, m_psoTerrainShadow, m_psoSection, m_psoWater,
+                                    m_psoAO, m_psoComposite, m_psoBright, m_psoBlur, m_psoFinal;
+
+        MeshPool                       m_meshPool;
+        std::vector<MeshHandle>        m_meshes;
+        std::vector<gpu::GpuMaterial>  m_materials;
+        ComPtr<ID3D12Resource>         m_materialBuffer;
+        uint32_t                       m_materialSrv = 0;
+        static constexpr uint32_t      kMaxMaterials = 4096;
+
+        // 렌더 타깃
+        Target m_hdr, m_deep, m_ao, m_display, m_bloomA, m_bloomB;
+        ComPtr<ID3D12Resource> m_depth, m_shadow;
+        D3D12_CPU_DESCRIPTOR_HANDLE m_depthDsv{}, m_shadowDsv{};
+        uint32_t m_depthSrv = 0xFFFFFFFF, m_shadowSrv = 0xFFFFFFFF;
+        uint32_t m_width = 0, m_height = 0;
+
+        // 지형
+        ComPtr<ID3D12Resource> m_heightTexture, m_waterTexture, m_groundTexture;
+        uint32_t   m_heightSrv = 0xFFFFFFFF, m_waterSrv = 0xFFFFFFFF, m_groundSrv = 0xFFFFFFFF;
+        const Heightfield* m_heightfield = nullptr;
+        MeshHandle m_terrainGrid{}, m_sectionStrip{};
+        uint32_t   m_terrainGridSize = 0, m_sectionPoints = 0;
+
+        // 프레임 데이터
+        std::vector<const Instance*> m_visible;
+        std::vector<DrawBatch>       m_batches;
+        RenderStats                  m_stats;
+    };
+}
