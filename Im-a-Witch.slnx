@@ -1,0 +1,10 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="Engine/Engine.vcxproj" Id="6f1c2a0e-3b7d-4c59-9e21-5a8d4b3f7e10" />
+  <Project Path="Game/Game.vcxproj" Id="a3e5d2b1-8c4f-4f6a-b7d0-2e9c1f5a6b42" />
+  <Folder Name="/Shaders/">
+    <File Path="Shaders/Basic.hlsl" />
+  </Folder>
+</Solution>
