@@ -38,6 +38,7 @@ namespace witch
         float         m_beamOverride = -1.0f;
         bool          m_firstUpdate = true;
         double        m_frameTimeSum = 0;    // 프레임 시간 측정 (처음 60프레임 제외)
+        double        m_cpuBatchSum = 0, m_cpuRecordSum = 0;   // 렌더러 CPU 시간 합 (같은 구간)
         uint32_t      m_frameCount = 0;
         DirectX::XMFLOAT2 m_lockedCenter{ 0, 0 };
 

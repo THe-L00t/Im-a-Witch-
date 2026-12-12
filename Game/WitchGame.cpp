@@ -90,40 +90,40 @@ namespace witch
         m_camera.pitchDeg = float(CommandLine::GetNumber(L"--pitch", m_camera.pitchDeg));
         m_camera.distance = float(CommandLine::GetNumber(L"--distance", m_camera.distance));
         m_camera.fovYDeg = float(CommandLine::GetNumber(L"--fov", m_camera.fovYDeg));
-        m_renderer.debugView = uint32_t(CommandLine::GetNumber(L"--debug-view", 0));
-        m_renderer.aoRays = uint32_t(CommandLine::GetNumber(L"--ao-rays", m_renderer.aoRays));
-        m_renderer.useRayTracing = !CommandLine::Has(L"--no-rt");
-        m_renderer.outlineCrease = !CommandLine::Has(L"--no-crease");   // 안쪽 모서리 선 끄기 (비교용)
+        m_renderer.settings.debugView = uint32_t(CommandLine::GetNumber(L"--debug-view", 0));
+        m_renderer.settings.aoRays = uint32_t(CommandLine::GetNumber(L"--ao-rays", m_renderer.settings.aoRays));
+        m_renderer.settings.useRayTracing = !CommandLine::Has(L"--no-rt");
+        m_renderer.settings.outlineCrease = !CommandLine::Has(L"--no-crease");   // 안쪽 모서리 선 끄기 (비교용)
         // 셰이더 조정용: 기본값을 바꾸지 않고 시험한다
-        m_renderer.vividOverride = float(CommandLine::GetNumber(L"--vivid", -1.0));
-        m_renderer.sunEnergyOverride = float(CommandLine::GetNumber(L"--sun-energy", -1.0));
-        m_renderer.ambientScale = float(CommandLine::GetNumber(L"--amb-scale", 1.0));
-        m_renderer.bandT2Scale = float(CommandLine::GetNumber(L"--band-t2", m_renderer.bandT2Scale));
-        m_renderer.bandSoft1 = float(CommandLine::GetNumber(L"--band-soft1", m_renderer.bandSoft1));
-        m_renderer.bandSoft2 = float(CommandLine::GetNumber(L"--band-soft2", m_renderer.bandSoft2));
-        m_renderer.sunSoftDeg = float(CommandLine::GetNumber(L"--sun-soft", m_renderer.sunSoftDeg));
+        m_renderer.settings.vividOverride = float(CommandLine::GetNumber(L"--vivid", -1.0));
+        m_renderer.settings.sunEnergyOverride = float(CommandLine::GetNumber(L"--sun-energy", -1.0));
+        m_renderer.settings.ambientScale = float(CommandLine::GetNumber(L"--amb-scale", 1.0));
+        m_renderer.settings.bandT2Scale = float(CommandLine::GetNumber(L"--band-t2", m_renderer.settings.bandT2Scale));
+        m_renderer.settings.bandSoft1 = float(CommandLine::GetNumber(L"--band-soft1", m_renderer.settings.bandSoft1));
+        m_renderer.settings.bandSoft2 = float(CommandLine::GetNumber(L"--band-soft2", m_renderer.settings.bandSoft2));
+        m_renderer.settings.sunSoftDeg = float(CommandLine::GetNumber(L"--sun-soft", m_renderer.settings.sunSoftDeg));
         // 그늘 표현 묶음: 기본은 밝기로 가르는 방식(아케인식). --style painterly = 색상 이동으로 가르던 이전 값 (비교용)
         if (CommandLine::Get(L"--style") == L"painterly")
         {
-            m_renderer.shadeDepth = 0.60f;
-            m_renderer.shadeChroma = 1.00f;
-            m_renderer.hueShiftScale = 1.0f;
-            m_renderer.bandTintScale = 1.0f;
-            m_renderer.strokeStrength = 0.0f;
-            m_renderer.edgeLight = 0.0f;
-            m_renderer.handLine = 0.0f;
-            m_renderer.skyPaint = 0.0f;
+            m_renderer.settings.shadeDepth = 0.60f;
+            m_renderer.settings.shadeChroma = 1.00f;
+            m_renderer.settings.hueShiftScale = 1.0f;
+            m_renderer.settings.bandTintScale = 1.0f;
+            m_renderer.settings.strokeStrength = 0.0f;
+            m_renderer.settings.edgeLight = 0.0f;
+            m_renderer.settings.handLine = 0.0f;
+            m_renderer.settings.skyPaint = 0.0f;
         }
-        m_renderer.shadeDepth = float(CommandLine::GetNumber(L"--shade-depth", m_renderer.shadeDepth));
-        m_renderer.shadeChroma = float(CommandLine::GetNumber(L"--shade-chroma", m_renderer.shadeChroma));
-        m_renderer.hueShiftScale = float(CommandLine::GetNumber(L"--hue-shift-scale", m_renderer.hueShiftScale));
-        m_renderer.bandTintScale = float(CommandLine::GetNumber(L"--band-tint-scale", m_renderer.bandTintScale));
-        m_renderer.strokeStrength = float(CommandLine::GetNumber(L"--stroke", m_renderer.strokeStrength));
-        m_renderer.edgeLight = float(CommandLine::GetNumber(L"--edge-light", m_renderer.edgeLight));
-        m_renderer.handLine = float(CommandLine::GetNumber(L"--hand-line", m_renderer.handLine));
-        m_renderer.skyPaint = float(CommandLine::GetNumber(L"--sky-paint", m_renderer.skyPaint));
-        m_renderer.bounceStrength = float(CommandLine::GetNumber(L"--bounce", m_renderer.bounceStrength));
-        m_renderer.bleedStrength = float(CommandLine::GetNumber(L"--bleed", m_renderer.bleedStrength));
+        m_renderer.settings.shadeDepth = float(CommandLine::GetNumber(L"--shade-depth", m_renderer.settings.shadeDepth));
+        m_renderer.settings.shadeChroma = float(CommandLine::GetNumber(L"--shade-chroma", m_renderer.settings.shadeChroma));
+        m_renderer.settings.hueShiftScale = float(CommandLine::GetNumber(L"--hue-shift-scale", m_renderer.settings.hueShiftScale));
+        m_renderer.settings.bandTintScale = float(CommandLine::GetNumber(L"--band-tint-scale", m_renderer.settings.bandTintScale));
+        m_renderer.settings.strokeStrength = float(CommandLine::GetNumber(L"--stroke", m_renderer.settings.strokeStrength));
+        m_renderer.settings.edgeLight = float(CommandLine::GetNumber(L"--edge-light", m_renderer.settings.edgeLight));
+        m_renderer.settings.handLine = float(CommandLine::GetNumber(L"--hand-line", m_renderer.settings.handLine));
+        m_renderer.settings.skyPaint = float(CommandLine::GetNumber(L"--sky-paint", m_renderer.settings.skyPaint));
+        m_renderer.settings.bounceStrength = float(CommandLine::GetNumber(L"--bounce", m_renderer.settings.bounceStrength));
+        m_renderer.settings.bleedStrength = float(CommandLine::GetNumber(L"--bleed", m_renderer.settings.bleedStrength));
         m_beamOverride = float(CommandLine::GetNumber(L"--beams", -1.0));   // 빛 기둥 세기 고정 (시험용, -1 = 숲 연출대로)   // 대체 경로(그림자 맵 + 화면공간 AO) 확인용
         m_camera.targetHeight = float(CommandLine::GetNumber(L"--target-height", m_camera.targetHeight));
         if (CommandLine::Has(L"--yaw-deg")) m_camera.SetYawDegrees(float(CommandLine::GetNumber(L"--yaw-deg", 0)));
@@ -266,9 +266,14 @@ namespace witch
         L.skyTop = { L.skyTop.x * mix(1.0f, 0.75f), L.skyTop.y * mix(1.0f, 0.78f), L.skyTop.z * mix(1.0f, 0.85f) };
         L.skyMid = { L.skyMid.x * mix(1.0f, 0.75f), L.skyMid.y * mix(1.0f, 0.78f), L.skyMid.z * mix(1.0f, 0.85f) };
         L.skyBottom = { L.skyBottom.x * mix(1.0f, 0.75f), L.skyBottom.y * mix(1.0f, 0.78f), L.skyBottom.z * mix(1.0f, 0.85f) };
-        m_renderer.beamStrength = m_beamOverride >= 0 ? m_beamOverride : f;
+        m_renderer.settings.beamStrength = m_beamOverride >= 0 ? m_beamOverride : f;
         view.time = float(GetTimer().Total());
         m_renderer.Render(cl, view);
+        if (m_frameCount > 60)
+        {
+            m_cpuBatchSum += m_renderer.Stats().cpuBatchMs;
+            m_cpuRecordSum += m_renderer.Stats().cpuRecordMs;
+        }
     }
 
     void WitchGame::OnResize(UINT width, UINT height)
@@ -282,8 +287,12 @@ namespace witch
         LogLine(L"[witch] 마지막 프레임: 보이는 인스턴스 %u, 그리기 %u, 삼각형 %llu, 게임 시각 %d일차 %.2f시",
                 s.visibleInstances, s.drawCalls, static_cast<unsigned long long>(s.triangles), m_clock.Day() + 1, m_clock.Hour());
         if (m_frameCount > 61)
+        {
             LogLine(L"[witch] 평균 프레임 시간 %.2f ms (%.0f fps, %u프레임)", m_frameTimeSum / (m_frameCount - 60) * 1000.0,
                     (m_frameCount - 60) / m_frameTimeSum, m_frameCount - 60);
+            LogLine(L"[witch] 렌더러 CPU 평균: 묶기 %.3f ms, 프레임 기록 %.3f ms (묶기 포함)",
+                    m_cpuBatchSum / (m_frameCount - 60), m_cpuRecordSum / (m_frameCount - 60));
+        }
         LogLine(L"[witch] 수관 그늘 비율 %.0f%%, 빛 기둥 %zu개, 숲 연출 %.2f",
                 m_renderer.CanopyClosure() * 100.0f, m_renderer.BeamCount(), m_forestMood);
         m_renderer.Shutdown();

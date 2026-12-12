@@ -72,28 +72,13 @@ namespace witch
         uint32_t visibleInstances = 0;
         uint32_t drawCalls = 0;
         uint64_t triangles = 0;
+        float    cpuBatchMs = 0.0f;    // 보이는 인스턴스를 모아 묶는 데 든 CPU 시간
+        float    cpuRecordMs = 0.0f;   // 한 프레임 명령을 기록하는 데 든 CPU 시간 (묶기 포함)
     };
 
-    class Renderer
+    // 렌더러 조절값. 렌더러 본체(자원·패스)와 섞이지 않게 한데 모았다.
+    struct RenderSettings
     {
-    public:
-        void Initialize(rhi::Device& device, const std::wstring& shaderDir);
-        void Shutdown();
-        void Resize(uint32_t width, uint32_t height);
-
-        uint32_t AddMesh(const MeshData& data);                  // 메시 번호
-        const MeshHandle& Mesh(uint32_t id) const { return m_meshes[id]; }
-        uint32_t AddMaterial(const gpu::GpuMaterial& material); // 재질 번호
-        const gpu::GpuMaterial& Material(uint32_t id) const { return m_materials[id]; }
-
-        // 지형 지정. 큐브 크기로 지형 격자·단면 벽 크기가 정해진다.
-        // waterLevel·groundColor는 높이맵과 같은 크기 (수면 높이, 지면 색 RGBA8 선형).
-        void SetTerrain(const Heightfield& heightfield, float cubeHalfSize,
-                        const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor);
-
-        // Device::BeginFrame이 연 명령 목록에 한 프레임을 기록한다 (백버퍼까지).
-        void Render(ID3D12GraphicsCommandList* cl, const SceneView& view);
-        const RenderStats& Stats() const { return m_stats; }
         uint32_t debugView = 0;   // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 10 외곽선 마스크, 11 외곽선 끔
         uint32_t aoRays = 16;     // 픽셀당 AO 레이 (레이 트레이싱일 때)
         bool     useRayTracing = true;   // 지원되면 레이 트레이싱 가시성 (false = 그림자 맵 + 화면공간 AO)
@@ -126,6 +111,29 @@ namespace witch
         float    bleedStrength = 1.0f;   // 주변 물체 색 반사의 세기
         // 조정용 덮어쓰기 (음수 = 조명 값 그대로)
         float    vividOverride = -1.0f, sunEnergyOverride = -1.0f, ambientScale = 1.0f;
+    };
+
+    class Renderer
+    {
+    public:
+        void Initialize(rhi::Device& device, const std::wstring& shaderDir);
+        void Shutdown();
+        void Resize(uint32_t width, uint32_t height);
+
+        uint32_t AddMesh(const MeshData& data);                  // 메시 번호
+        const MeshHandle& Mesh(uint32_t id) const { return m_meshes[id]; }
+        uint32_t AddMaterial(const gpu::GpuMaterial& material); // 재질 번호
+        const gpu::GpuMaterial& Material(uint32_t id) const { return m_materials[id]; }
+
+        // 지형 지정. 큐브 크기로 지형 격자·단면 벽 크기가 정해진다.
+        // waterLevel·groundColor는 높이맵과 같은 크기 (수면 높이, 지면 색 RGBA8 선형).
+        void SetTerrain(const Heightfield& heightfield, float cubeHalfSize,
+                        const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor);
+
+        // Device::BeginFrame이 연 명령 목록에 한 프레임을 기록한다 (백버퍼까지).
+        void Render(ID3D12GraphicsCommandList* cl, const SceneView& view);
+        const RenderStats& Stats() const { return m_stats; }
+        RenderSettings settings;   // 조절값 묶음. 게임이 프레임마다 바꿔도 된다
         size_t   BeamCount() const { return m_shafts.BeamCount(); }
         float    CanopyClosure() const { return m_shafts.CanopyClosure(); }
         bool     RayTracingActive() const { return m_rt; }
@@ -152,6 +160,17 @@ namespace witch
         void ReleaseTargets();
         void MakeTarget(Target& t, DXGI_FORMAT format, uint32_t w, uint32_t h);
         void FreeTarget(Target& t);
+        // 한 프레임을 그리는 동안 패스들이 함께 보는 값
+        struct FrameContext
+        {
+            const SceneView*     view = nullptr;
+            gpu::FrameConstants  constants{};
+            LightShafts::Params  shafts;
+            bool rayTraced = false;      // 이번 프레임 가시성을 레이 트레이싱으로 계산한다
+            bool detectBeams = false;    // 이번 프레임에 빛 기둥 자리를 다시 찾는다
+            D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;   // 깊이 버퍼의 지금 상태
+        };
+
         void BuildBatches(const SceneView& view);
         void ComputeShadowMatrix(const SceneView& view, DirectX::XMFLOAT4X4& out, float& texelWorld) const;
         void DrawBatches(ID3D12GraphicsCommandList* cl, bool shadowPass);
@@ -159,6 +178,14 @@ namespace witch
         // dst2·source2: 두 타깃에 함께 쓰는 패스 (가시성 + 주변 물체 색)
         void FullscreenPass(ID3D12GraphicsCommandList* cl, ID3D12PipelineState* pso, Target& dst,
                             uint32_t source = 0, uint32_t pass = 0, Target* dst2 = nullptr, uint32_t source2 = 0);
+
+        // Render()의 단계들 (프레임 순서는 이 파일 머리 주석)
+        void FillFrameConstants(FrameContext& f);                                   // 프레임 상수 + 빛 기둥 갱신
+        void PassVisibilityInputs(ID3D12GraphicsCommandList* cl, FrameContext& f);  // 레이 트레이싱 장면 또는 그림자 맵
+        void PassGBuffer(ID3D12GraphicsCommandList* cl, FrameContext& f);           // 본 패스
+        void PassLighting(ID3D12GraphicsCommandList* cl, FrameContext& f);          // 가시성 → 잡음 제거 → 툰 결정 → 외곽선
+        void PassBeams(ID3D12GraphicsCommandList* cl, FrameContext& f);             // 숲의 빛 기둥
+        void PassPost(ID3D12GraphicsCommandList* cl, FrameContext& f);              // 합성 → 블룸 → 마무리 (백버퍼)
 
         rhi::Device* m_device = nullptr;
         ComPtr<ID3D12RootSignature> m_rootSignature;
