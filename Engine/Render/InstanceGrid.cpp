@@ -34,24 +34,28 @@ namespace witch
         m_cellSize = cellSize;
         m_cellsX = std::max(1, int(std::ceil(size.x / cellSize)));
         m_cellsZ = std::max(1, int(std::ceil(size.y / cellSize)));
-        m_cells.assign(size_t(m_cellsX) * m_cellsZ, {});
+        for (Tier* t : { &m_small, &m_large })
+        {
+            t->cells.assign(size_t(m_cellsX) * m_cellsZ, {});
+            t->maxRadius = 0.0f;
+        }
         m_instances.clear();
-        m_maxRadius = 0.0f;
     }
 
     void InstanceGrid::Add(const Instance& inst)
     {
         int cx = std::clamp(int((inst.boundsCenter.x - m_origin.x) / m_cellSize), 0, m_cellsX - 1);
         int cz = std::clamp(int((inst.boundsCenter.z - m_origin.y) / m_cellSize), 0, m_cellsZ - 1);
-        m_cells[size_t(cz) * m_cellsX + cx].push_back(static_cast<uint32_t>(m_instances.size()));
+        Tier& tier = inst.boundsRadius >= kLargeRadius ? m_large : m_small;
+        tier.cells[size_t(cz) * m_cellsX + cx].push_back(static_cast<uint32_t>(m_instances.size()));
+        tier.maxRadius = std::max(tier.maxRadius, inst.boundsRadius);
         m_instances.push_back(inst);
-        m_maxRadius = std::max(m_maxRadius, inst.boundsRadius);
     }
 
-    void InstanceGrid::Gather(const XMFLOAT3& mn, const XMFLOAT3& mx, std::vector<const Instance*>& out) const
+    void InstanceGrid::GatherTier(const Tier& tier, const XMFLOAT3& mn, const XMFLOAT3& mx, std::vector<const Instance*>& out) const
     {
-        // 칸에는 중심만 넣었으므로, 가장 큰 반지름만큼 넓혀서 칸을 고른다.
-        const float r = m_maxRadius;
+        // 칸에는 중심만 넣었으므로, 이 등급에서 가장 큰 반지름만큼 넓혀서 칸을 고른다.
+        const float r = tier.maxRadius;
         const int x0 = std::clamp(int(std::floor((mn.x - r - m_origin.x) / m_cellSize)), 0, m_cellsX - 1);
         const int x1 = std::clamp(int(std::floor((mx.x + r - m_origin.x) / m_cellSize)), 0, m_cellsX - 1);
         const int z0 = std::clamp(int(std::floor((mn.z - r - m_origin.y) / m_cellSize)), 0, m_cellsZ - 1);
@@ -59,7 +63,7 @@ namespace witch
 
         for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
-                for (uint32_t i : m_cells[size_t(z) * m_cellsX + x])
+                for (uint32_t i : tier.cells[size_t(z) * m_cellsX + x])
                 {
                     const Instance& in = m_instances[i];
                     const XMFLOAT3& c = in.boundsCenter;
@@ -69,5 +73,16 @@ namespace witch
                     if (dx * dx + dy * dy + dz * dz <= in.boundsRadius * in.boundsRadius)
                         out.push_back(&in);
                 }
+    }
+
+    void InstanceGrid::Gather(const XMFLOAT3& mn, const XMFLOAT3& mx, std::vector<const Instance*>& out) const
+    {
+        GatherTier(m_small, mn, mx, out);
+        GatherTier(m_large, mn, mx, out);
+    }
+
+    void InstanceGrid::GatherLarge(const XMFLOAT3& mn, const XMFLOAT3& mx, std::vector<const Instance*>& out) const
+    {
+        GatherTier(m_large, mn, mx, out);
     }
 }

@@ -462,12 +462,12 @@ namespace witch
         m_casterBatches.clear();
         if (view.world)
         {
-            constexpr float kReach = 12.0f, kMinRadius = 0.8f;
+            // 큰 것만 훑는다 (격자가 따로 담아 둔다). 예전에는 둘레 12m 안의 풀 수만 포기까지 모은 뒤 크기로 걸렀다.
+            constexpr float kReach = 12.0f;
             m_gatherTemp.clear();
-            view.world->Gather({ mn.x - kReach, mn.y - 2.0f, mn.z - kReach }, { mx.x + kReach, mx.y, mx.z + kReach }, m_gatherTemp);
+            view.world->GatherLarge({ mn.x - kReach, mn.y - 2.0f, mn.z - kReach }, { mx.x + kReach, mx.y, mx.z + kReach }, m_gatherTemp);
             for (const Instance* in : m_gatherTemp)
             {
-                if (in->boundsRadius < kMinRadius) continue;
                 const XMFLOAT3& c = in->boundsCenter;
                 const float dx = std::max({ mn.x - c.x, 0.0f, c.x - mx.x }), dz = std::max({ mn.z - c.z, 0.0f, c.z - mx.z });
                 const float dy = std::max({ mn.y - c.y, 0.0f, c.y - mx.y });
@@ -522,12 +522,18 @@ namespace witch
         if (m_visible.empty())
             return;
 
-        auto key = [&](const Instance* in)
+        // 묶음 순서: 닫힌 고체 여부 → 메시 → 재질. 키는 인스턴스마다 한 번만 계산해 두고 정렬한다
+        // (비교할 때마다 재질 표를 읽지 않게).
+        m_sortKeys.resize(m_visible.size());
+        for (size_t i = 0; i < m_visible.size(); ++i)
         {
+            const Instance* in = m_visible[i];
             const uint64_t solid = (m_materials[in->material].flags & MATERIAL_SOLID) ? 1 : 0;
-            return (solid << 48) | (uint64_t(in->mesh) << 24) | uint64_t(in->material);
-        };
-        std::sort(m_visible.begin(), m_visible.end(), [&](const Instance* a, const Instance* b) { return key(a) < key(b); });
+            m_sortKeys[i] = { (solid << 48) | (uint64_t(in->mesh) << 24) | uint64_t(in->material), in };
+        }
+        std::sort(m_sortKeys.begin(), m_sortKeys.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (size_t i = 0; i < m_visible.size(); ++i)
+            m_visible[i] = m_sortKeys[i].second;
 
         auto t = m_device->AllocateTransient(UINT64(m_visible.size()) * INSTANCE_STRIDE, 16);
         uint8_t* dst = t.cpu;

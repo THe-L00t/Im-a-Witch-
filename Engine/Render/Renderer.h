@@ -229,6 +229,7 @@ namespace witch
 
         // 프레임 데이터
         std::vector<const Instance*> m_visible;
+        std::vector<std::pair<uint64_t, const Instance*>> m_sortKeys;   // 묶음 정렬용 (키, 인스턴스)
         std::vector<DrawBatch>       m_batches;
         // 큐브 밖 그림자 투사체: 그리지는 않지만 그림자는 드리우는 큰 물체 (큐브 둘레 12m, 크기 0.8m 이상)
         std::vector<const Instance*> m_casters, m_gatherTemp, m_rtInstances;
