@@ -9,6 +9,7 @@ struct VSOut
     float3 col : COLOR;
     float2 uv  : TEXCOORD0;   // 잎·풀잎 띠: u = 0 / 0.5(주맥) / 1, v = 잎밑 0 → 잎끝 1 (잎맥을 그리는 데 쓴다)
     float3 lp  : LOCALPOS;    // 물체 좌표 (질감 노이즈 — 목업과 같이 물체에 붙어 움직임)
+    float3 ln  : LOCALNRM;    // 물체 좌표의 법선 (붓 자국의 방향을 정한다. 뼈대 캐릭터는 기본 자세의 법선)
     nointerpolation uint oid : OBJECTID;   // 물체 번호 (외곽선용, 14비트)
     nointerpolation float3 ioff : INSTOFF; // 개체마다 다른 무늬 어긋남 (같은 메시의 돌들이 같은 무늬가 되지 않게)
 };
@@ -66,6 +67,7 @@ VSOut Transform(uint vid, uint iid)
     o.col = UnpackColor(v.color);
     o.uv = v.uv;
     o.lp = v.position;
+    o.ln = v.normal;
     // 물체 번호: 프레임 업로드 영역 안의 인스턴스 순번을 섞어 14비트로 (0은 지형·물). 뼈대 캐릭터의 부위들은 같은 번호를 쓴다.
     o.oid = max(((gDraw.instanceByteOffset / INSTANCE_STRIDE + iid) * 2654435761u) >> 18, 1u);
     // 무늬 어긋남: 개체 위치로 만든 값. 뼈대 캐릭터는 0 — 걸어 다녀도 무늬가 몸에서 흐르지 않게.
@@ -157,6 +159,28 @@ float LocalBrush(GpuMaterial m, float3 lp)
     return (BrushField(lp * m.brushScale) * 0.5 + 0.5) * 0.9;
 }
 
+// 붓 면 (아케인풍 칠): 물체 좌표에 깔린 붓 자국 칸. 세로로 조금 길쭉하다 (벽·기둥을 위아래로 칠한 붓질).
+// 재질에 붓 면이 없거나(식물·물) 꺼져 있으면 stroke = 0이고 alpha는 이전과 같은 붓결 값이다.
+// center = 그 칸 중심의 물체 좌표. 기본색을 칸 중심에서 한 번만 읽으면 칸 전체가 한 가지 색이 된다 (한 번의 붓질 = 한 색).
+static const float kStrokeLong = 2.4;   // 붓 자국의 길이 ÷ 폭
+void MeshStroke(GpuMaterial m, float3 lp, float3 ln, float3 ioff, out float stroke, out float alpha, out float3 center)
+{
+    stroke = 0;
+    alpha = LocalBrush(m, lp);
+    center = lp;
+    if (m.strokeScale > 0 && gFrame.strokeStrength > 0)
+    {
+        const float3 n = normalize(ln);
+        const float4 q = StrokeSquash(lp, n, kStrokeLong);
+        float h, e;
+        float3 c;
+        StrokeCell((q.xyz + ioff) * m.strokeScale, h, e, c);
+        stroke = max(h, 1.0 / 255.0);
+        alpha = e * 0.9;
+        center = StrokeUnsquash(c / m.strokeScale - ioff, n, q.w);
+    }
+}
+
 // 본 패스 = G버퍼. 명암·그림자·AO는 뒤의 가시성·툰 결정 패스(Lighting.hlsl)에서 한다.
 
 // 얇은 것(잎·풀·꽃잎)과 일반 메시: 양면. 큐브 밖은 버린다.
@@ -177,7 +201,12 @@ GBufferOut PSMesh(VSOut i, bool front : SV_IsFrontFace)
     }
     // 3: 법선 — 풀·꽃·낙엽은 조명용 법선을 위로 섞어 큰 색 덩어리로
     N = normalize(N * (1.0 - m.normalUpBlend) + kUp * m.normalUpBlend);
-    return MakeGBuffer(base, N, gDraw.materialId, PIXEL_LIT, i.oid, LocalBrush(m, i.lp));
+    float stroke, alpha;
+    float3 center;
+    MeshStroke(m, i.lp, front ? i.ln : -i.ln, i.ioff, stroke, alpha, center);
+    if (stroke > 0)
+        base = BaseColor(m, center, i.ioff, i.col);
+    return MakeGBuffer(base, N, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
 }
 
 // 닫힌 고체(줄기·가지·집·바위·인물): 앞면이 큐브에 잘려 나간 자리로는 안쪽 뒷면이 보인다.
@@ -191,7 +220,12 @@ GBufferOut PSMeshSolid(VSOut i, bool front : SV_IsFrontFace)
         float3 base = BaseColor(m, i.lp, i.ioff, i.col);
         if (m.flags & MATERIAL_EMISSIVE)
             return MakeGBuffer(base * m.emissive, i.nrm, gDraw.materialId, PIXEL_UNLIT, i.oid);
-        return MakeGBuffer(base, i.nrm, gDraw.materialId, PIXEL_LIT, i.oid, LocalBrush(m, i.lp));
+        float stroke, alpha;
+        float3 center;
+        MeshStroke(m, i.lp, i.ln, i.ioff, stroke, alpha, center);
+        if (stroke > 0)
+            base = BaseColor(m, center, i.ioff, i.col);
+        return MakeGBuffer(base, i.nrm, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
     }
     return MakeGBuffer(m.sectionColor, CubeEntryNormal(i.wp), gDraw.materialId, PIXEL_SECTION, i.oid);
 }

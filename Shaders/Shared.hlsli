@@ -121,6 +121,9 @@ struct FrameConstants
     uint   bleedIndex;     float bleedStrength;  // 주변 물체 색 (AO 레이가 맞은 물체들의 평균색, 잡음 제거 후) / 그 세기
     float  shadeDepth;     float shadeChroma;    // 그늘 단계가 받는 환경광의 비율 (낮출수록 그늘이 깊다) / 그늘 단계의 채도 배율 (전체 채도 vivid가 더 곱해진다)
     float  hueShiftScale;  float bandTintScale;  // 명암 단계의 색상 이동 배율 (재질 hueShiftLit/Shade에 곱함) / 단계마다 더하는 따뜻한·차가운 색의 배율
+    // 아케인풍 칠 (기술/아케인풍_렌더링_조사.md §5). 넷 다 0이면 이전 회화풍 그대로다.
+    float  strokeStrength; float edgeLight;      // 붓 면·덧칠 색의 세기 (재질 strokeAmount에 곱함) / 볼록한 모서리에 긋는 빛의 세기
+    float  handLine;       float skyPaint;       // 손 선 (굵기를 흔들고 빛 쪽을 가늘게) / 하늘의 붓 자국과 구름
 };
 
 struct DrawConstants
@@ -161,7 +164,7 @@ struct GpuMaterial              // 셰이딩목업 lib4.py toon()의 인자 + �
     float  brushScale;   float patchSoftness;  // 붓자국 크기 (1m에 몇 개) / 불규칙 색면의 경계 폭 (노이즈 값 단위)
     float  warp;         float veinStrength;   // 불규칙 색면의 윤곽을 뒤트는 세기 / 잎맥 세기 (식물, 0 = 없음)
     float  veinCount;    float variation;      // 측맥 수 (0 = 주맥만) / 개체별 색 변이 세기 (식물)
-    float  pad2;         float pad3;
+    float  strokeScale;  float strokeAmount;   // 붓 면: 1m에 붓 자국 칸이 몇 개인가 (0 = 없음 — 식물·물) / 칸마다 색과 법선을 흔드는 세기
 };
 
 // 빛 기둥 정점 (프레임 업로드 영역): 위치 + 세기

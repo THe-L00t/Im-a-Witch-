@@ -218,6 +218,59 @@ float BrushField(float3 p)
     return 0.7 * Dab(p) + 0.3 * Dab(p * 2.7 + 11.3);
 }
 
+// ── 붓 면 (아케인풍 칠) ─────────────────────────────────────────
+// 표면을 붓 자국 크기의 칸으로 나눈다. 칸 하나는 한 번의 붓질 = 한 가지 색·한 방향의 면으로 칠한다 (툰 결정 패스).
+// 아케인의 텍스처는 "모양이 분명한 큰 붓 자국"으로 칠해져 있고, 곡면이 각진 면들로 나뉘어 보인다 (조사 문서 §2.3, §2.11).
+//   p = 물체 좌표 × 재질 strokeScale (한 축을 줄여 넣으면 그 축으로 길쭉한 칸이 된다).
+//   h = 칸마다 다른 값 (0~1), edge = 칸 경계에서 0, 안쪽으로 갈수록 1, center = 그 칸의 중심 (p와 같은 좌표).
+// 칸은 물체 좌표의 흩은 격자점에 가장 가까운 영역(보로노이)이다. 좌표를 노이즈로 조금 흔들어 경계가 자로 그은 선이 되지 않게 한다
+// (많이 흔들면 얼룩무늬처럼 둥글어진다 — 붓 자국은 각져야 한다).
+void StrokeCell(float3 p, out float h, out float edge, out float3 center)
+{
+    p += 0.10 * (float3(GradNoise3(p * 1.7 + 5.3), GradNoise3(p * 1.7 + 23.1), GradNoise3(p * 1.7 + 47.9)) - 0.5) * 2.0;
+    const float3 ip = floor(p), fp = frac(p);
+    float d1 = 1e9, d2 = 1e9;
+    float3 id = 0;
+    center = p;
+    [loop] for (int z = -1; z <= 1; ++z)
+        [loop] for (int y = -1; y <= 1; ++y)
+            [loop] for (int x = -1; x <= 1; ++x)
+            {
+                const float3 g = float3(x, y, z);
+                const float3 r = g + (Hash33(ip + g) * 0.5 + 0.5) - fp;
+                const float d = dot(r, r);
+                if (d < d1)
+                {
+                    d2 = d1;
+                    d1 = d;
+                    id = ip + g;
+                    center = p + r;
+                }
+                else if (d < d2)
+                    d2 = d;
+            }
+    h = Hash31(id * 1.37 + 11.5);
+    edge = saturate((sqrt(d2) - sqrt(d1)) * 2.5);
+}
+
+// 붓 자국의 방향: 칸을 "면 위에서 위쪽을 가리키는 방향"으로 k배 길쭉하게 만드는 좌표 변환과 그 역변환.
+//   벽·기둥은 위아래로, 지붕은 경사를 따라 길쭉한 칸이 된다. 위·아래를 보는 면은 늘리지 않는다.
+//   n = 물체 좌표의 법선. 반환값의 w = 줄인 비율 (역변환에 쓴다).
+float4 StrokeSquash(float3 p, float3 n, float k)
+{
+    float3 u = kUp - n * n.y;
+    const float l = length(u);
+    const float s = 1.0 - (1.0 - 1.0 / k) * smoothstep(0.3, 0.6, l);
+    u /= max(l, 1e-4);
+    return float4(p - u * (dot(p, u) * (1.0 - s)), s);
+}
+float3 StrokeUnsquash(float3 q, float3 n, float s)
+{
+    float3 u = kUp - n * n.y;
+    u /= max(length(u), 1e-4);
+    return q + u * (dot(q, u) * (1.0 / s - 1.0));
+}
+
 // ── 그림자 ──────────────────────────────────────────────────────
 // 그림자 맵 비교 한 번 (섞지 않음: 0 또는 1). 반그림자·PCF 없음.
 float ShadowMapBinary(float3 wp, float3 n)
@@ -322,7 +375,7 @@ struct PaintOut
 // bleed = AO 레이가 맞은 주변 물체들의 평균색 (안 맞은 레이는 0으로 셈 → 가려진 만큼만 들어온다).
 // brush = 붓결 값 × 재질 세기 (-1 ~ +1). 밝은 자국은 조금 더 밝고 진하고 따뜻하게, 어두운 자국은 그 반대로 칠하고,
 //         명암 경계도 같은 값으로 흔든다 → 경계선이 붓으로 그은 듯 들쭉날쭉해진다. 변화량은 작게 묶어 둔다.
-PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool underground, float sh, float ao, float3 bleed, float brush)
+PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool underground, float sh, float ao, float3 bleed, float brush, float brushHue = 1.0)
 {
     float rimStrength = underground ? 0.0 : m.rimStrength;
     float3 V = normalize(gFrame.cameraPos - wp);
@@ -371,7 +424,7 @@ PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool unde
     // 단계별 기본색 (색상·채도 이동)
     float3 lab = LinearToOklab(base);
     lab.x *= 1.0 + 0.035 * brush;                    // 붓결: 밝기 ±3.5%
-    float bc = 1.0 + 0.10 * brush, ba = 0.07 * brush;   // 채도 ±10%, 색상 ±4°
+    float bc = 1.0 + 0.10 * brush, ba = 0.07 * brush * brushHue;   // 채도 ±10%, 색상 ±4° (brushHue: 붓 면은 색상을 덜 흔든다)
     // hs·ts: 그늘을 색으로 가를지 밝기로 가를지 정하는 배율 (Renderer.h hueShiftScale / bandTintScale 참고)
     const float hs = gFrame.hueShiftScale, ts = gFrame.bandTintScale;
     float3 aShade = BandColor(lab, -m.hueShiftShade * hs + ba, gFrame.shadeChroma * gFrame.vivid * bc, -0.075 * ts);
@@ -427,18 +480,19 @@ PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool unde
 // ── G버퍼 (본 패스 출력) ────────────────────────────────────────
 struct GBufferOut
 {
-    float4 albedo   : SV_Target0;   // 기본색 (발광은 세기까지 곱함). a = 물체 좌표 붓결 값 (MakeGBuffer 참고)
-    float4 normal   : SV_Target1;   // 조명 법선
+    float4 albedo   : SV_Target0;   // 기본색 (발광은 세기까지 곱함). a = 물체 좌표 붓결 값, 붓 면이 있으면 칸 가장자리 값 (MakeGBuffer 참고)
+    float4 normal   : SV_Target1;   // 조명 법선. a = 붓 면의 칸 값 (0 = 붓 면 없음)
     uint   material : SV_Target2;   // (재질 + 1) | 종류 << 16 | 물체 번호 << 18
 };
 // objectId: 물체(인스턴스)마다 다른 14비트 값. 외곽선 패스가 같은 재질의 이웃 물체를 구분한다 (지형·물 = 0).
 // localBrush: 붓결을 물체 좌표에서 미리 계산해 넘길 때 0 ~ 0.9 (뼈대 캐릭터 — 무늬가 몸에 붙어 움직여야 한다).
 //             1 = 툰 결정 패스가 세계 좌표로 계산한다 (고정된 물체).
-GBufferOut MakeGBuffer(float3 albedo, float3 N, uint materialId, uint kind, uint objectId = 0, float localBrush = 1.0)
+// stroke: 붓 면의 칸 값 (StrokeCell의 h, 1/255 이상). 0 = 붓 면 없음. 붓 면이 있으면 localBrush 자리에 칸 가장자리 값(0 ~ 0.9)을 넣는다.
+GBufferOut MakeGBuffer(float3 albedo, float3 N, uint materialId, uint kind, uint objectId = 0, float localBrush = 1.0, float stroke = 0.0)
 {
     GBufferOut o;
     o.albedo = float4(albedo, localBrush);
-    o.normal = float4(normalize(N), 0);
+    o.normal = float4(normalize(N), stroke);
     o.material = (materialId + 1) | (kind << 16) | (objectId << 18);
     return o;
 }

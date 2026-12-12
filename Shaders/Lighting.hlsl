@@ -22,6 +22,7 @@ struct Surface
     float3 N;
     uint   material;
     uint   kind;
+    float  stroke;   // 붓 면의 칸 값 (0 = 붓 면 없음)
 };
 
 Surface LoadSurface(int2 px)
@@ -32,7 +33,9 @@ Surface LoadSurface(int2 px)
     s.sky = m == 0;
     s.material = (m & 0xFFFF) - 1;
     s.kind = (m >> 16) & 3;
-    s.N = normalize(Tex(gFrame.gNormalIndex).Load(int3(px, 0)).xyz);
+    const float4 n = Tex(gFrame.gNormalIndex).Load(int3(px, 0));
+    s.N = normalize(n.xyz);
+    s.stroke = n.a;
     s.P = PixelWorld(px);
     if (s.kind == PIXEL_SECTION)
         s.P = CubeEntryPoint(s.P);
@@ -345,14 +348,33 @@ float4 PSResolve(PVOut i) : SV_Target
     // 뼈대 캐릭터는 G버퍼 패스가 물체 좌표로 계산해 알파에 담아 보낸다.
     // 붓자국이 화면에서 4픽셀보다 작아지면 줄이고 2픽셀에서 끈다. 픽셀 크기는 거리로 계산한다 —
     // 이 패스의 화면 미분은 물체 윤곽에서 튀어서, 풀밭처럼 윤곽이 촘촘한 곳에서 붓결이 통째로 꺼진다.
-    float brush = 0;
-    if (m.brushAmount > 0)
+    float brush = 0, brushHue = 1.0;
+    float3 N = s.N;
+    if (s.stroke > 0)
+    {
+        // 붓 면 (아케인풍 칠): 붓 자국 칸마다 한 값을 쓴다 → 칸 하나가 한 번의 붓질처럼 한 면으로 칠해진다.
+        //   칸 값에서 난수 셋을 만든다: 색을 흔드는 값, 법선을 기울이는 방향과 크기.
+        //   법선을 칸마다 한 방향으로 기울이면 명암 경계가 칸 단위로 꺾이고, 곡면이 각진 면들로 나뉘어 보인다.
+        //   기울인 법선은 여기서만 쓴다 (외곽선 패스는 G버퍼의 원래 법선으로 평평한 면을 가려낸다).
+        const float amt = m.strokeAmount * gFrame.strokeStrength;
+        const float3 r = frac(s.stroke * float3(127.1, 311.7, 74.7));
+        const float3 T = normalize(abs(N.y) < 0.9 ? cross(N, kUp) : cross(N, float3(1, 0, 0)));
+        const float3 B = cross(N, T);
+        // 기울기는 최대 10°쯤. 더 크면 빛이 비스듬히 닿는 넓은 평면(밤의 단면 벽)이 밝은 칸·어두운 칸으로 바둑판처럼 갈린다
+        const float a = r.y * 6.2831853, tilt = 0.18 * amt * (0.35 + 0.65 * r.z);
+        N = normalize(N + (T * cos(a) + B * sin(a)) * tilt);
+        brush = (r.x * 2.0 - 1.0) * amt * 1.5;    // 덧칠 색: 칸마다 밝기 ±5%, 채도 ±15%. 색상은 ±2°만 (아케인: 색을 엄격히 통제)
+        brushHue = 0.35;
+        // 칸 가장자리는 아주 살짝 어둡게 (겹쳐 칠한 붓 자국의 경계). 세게 하면 스테인드글라스처럼 보인다
+        albedo *= 1.0 - 0.03 * amt * (1.0 - smoothstep(0.0, 0.5, ga.a / 0.9));
+    }
+    else if (m.brushAmount > 0)
     {
         const float b = ga.a < 0.95 ? ga.a / 0.9 * 2.0 - 1.0 : BrushField(s.P * m.brushScale);
         const float dabPx = 1.0 / max(m.brushScale * gFrame.pixelScale * length(gFrame.cameraPos - s.P), 1e-5);
         brush = b * m.brushAmount * saturate((dabPx - 2.0) * 0.5);
     }
-    PaintOut t = PainterShade(albedo, m, s.N, s.P, underground, vis.r, vis.g, bleed, brush);
+    PaintOut t = PainterShade(albedo, m, N, s.P, underground, vis.r, vis.g, bleed, brush, brushHue);
     if (gFrame.debugView == 13)  // 확인용: 잎을 비쳐 드는 빛의 양
         return float4(t.through.xxx, 1);
     if (gFrame.debugView == 9)   // 확인용: 붓결 값

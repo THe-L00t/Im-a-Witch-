@@ -78,12 +78,31 @@ float3 StrataColor(float3 wp, float along)
     return lerp(c, Hex(0xB8AA98), peb);
 }
 
+// 붓 면 (아케인풍 칠): 지면은 세계 좌표의 칸. 옆면·단면은 가로로 길쭉하게 (지층을 따라 옆으로 칠한 붓질).
+void TerrainStroke(uint material, float3 wp, bool wall, out float stroke, out float alpha)
+{
+    stroke = 0;
+    alpha = 1.0;
+    GpuMaterial m = LoadMaterial(material);
+    if (m.strokeScale > 0 && gFrame.strokeStrength > 0)
+    {
+        float h, e;
+        float3 c;
+        StrokeCell(wp * (wall ? float3(0.42, 1.3, 0.42) : float3(1.0, 0.55, 1.0)) * m.strokeScale, h, e, c);
+        stroke = max(h, 1.0 / 255.0);
+        alpha = e * 0.9;
+    }
+}
+
 GBufferOut PSTerrain(TVOut i)
 {
     ClipToCube(i.wp);
     float3 N = normalize(i.nrm);
-    float3 base = N.y > 0.6 ? GroundColor(i.wp.xz).rgb : StrataColor(i.wp, i.wp.x + i.wp.z);
-    return MakeGBuffer(base, N, gFrame.groundMaterial, PIXEL_LIT);
+    const bool wall = N.y <= 0.6;
+    float3 base = wall ? StrataColor(i.wp, i.wp.x + i.wp.z) : GroundColor(i.wp.xz).rgb;
+    float stroke, alpha;
+    TerrainStroke(gFrame.groundMaterial, i.wp, wall, stroke, alpha);
+    return MakeGBuffer(base, N, gFrame.groundMaterial, PIXEL_LIT, 0, alpha, stroke);
 }
 
 // ── 수면 ────────────────────────────────────────────────────────
@@ -171,5 +190,7 @@ GBufferOut PSSection(SVOut i)
         float d = saturate((WaterLevel(i.wp.xz) - i.wp.y) / 0.5);
         return MakeGBuffer(lerp(Hex(0x9CC0DE), Hex(0x6F9BC4), d), i.nrm, gFrame.waterMaterial, PIXEL_LIT);
     }
-    return MakeGBuffer(StrataColor(i.wp, along), i.nrm, gFrame.sectionMaterial, PIXEL_LIT);
+    float stroke, alpha;
+    TerrainStroke(gFrame.sectionMaterial, i.wp, true, stroke, alpha);
+    return MakeGBuffer(StrataColor(i.wp, along), i.nrm, gFrame.sectionMaterial, PIXEL_LIT, 0, alpha, stroke);
 }

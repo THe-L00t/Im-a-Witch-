@@ -187,6 +187,9 @@ namespace witch
             return m;
         }
         gpu::GpuMaterial Outline(gpu::GpuMaterial m, uint32_t hex) { m.flags |= MATERIAL_OUTLINE; m.outlineColor = Lin(hex); return m; }
+        // 붓 면 (아케인풍 칠): 1m에 붓 자국 칸이 scale개. 집·소품·돌에만 쓴다.
+        // 식물(풀·꽃·잎·낙엽·줄기·버섯)에는 쓰지 않는다 — 종을 형태와 색으로 구분해야 하므로 색과 면을 흔들지 않는다.
+        gpu::GpuMaterial Stroke(gpu::GpuMaterial m, float scale, float amount = 1.0f) { m.strokeScale = scale; m.strokeAmount = amount; return m; }
 
         // Blender 좌표(x, y, z위)의 상자 → 메시
         MeshData BoxB(XMFLOAT3 mn, XMFLOAT3 mx)
@@ -314,19 +317,24 @@ namespace witch
         m.sectionColor = Lin(0xD0AA80);   // 잘린 나무 속 (나이테 색)
         m.aoDistance = 0.5f;
         const uint32_t matBark = r.AddMaterial(m);
-        const uint32_t matStone = r.AddMaterial(Outline(Noise3(Toon(0xB1A594, kTintStone, MATERIAL_SOLID), 0x958A7C, 4.0f, { 1, 1, 1 }, 0x9C9C76), 0x544C44));   // 이끼 낀 황토빛
-        const uint32_t matStone2 = r.AddMaterial(Outline(Noise3(Toon(0x8C847A, kTintStone, MATERIAL_SOLID), 0x756E66, 4.0f, { 1, 1, 1 }, 0x7C7488), 0x46403A));   // 보랏빛 회색
-        const uint32_t matPath = r.AddMaterial(Outline(Noise3(Toon(0xCDBBA0, { 0.64f, 0.62f, 0.82f }, MATERIAL_SOLID), 0xB9A487, 5.0f, { 1, 1, 1 }, 0xC9A690), 0x6A5A47));   // 분홍빛 돌
-        m = Outline(Noise3(Toon(0xEADBC4, kTintWall, MATERIAL_SOLID), 0xDCC8AE, 2.0f, { 1, 1, 1 }, 0xE8CDBE, 0.25f), 0x6E5847); m.sectionColor = Lin(0xB58E8B);
-        const uint32_t matWall = r.AddMaterial(m);
-        const uint32_t matBeam = r.AddMaterial(Outline(Noise3(Toon(0x5B4235, kTintEarth, MATERIAL_SOLID), 0x6A4E3E, 3.0f, { 1, 6, 1 }), 0x33241D));
-        const uint32_t matRoof = r.AddMaterial(Outline(Noise3(Toon(0xB9786A, kTintRoof, MATERIAL_SOLID), 0xC28672, 3.0f, { 1, 1, 1 }, 0xA8695F, 0.3f), 0x5E3631));
-        const uint32_t matRoof2 = r.AddMaterial(Outline(Noise3(Toon(0xA56A5E, kTintRoof, MATERIAL_SOLID), 0xB07566, 3.0f, { 1, 1, 1 }, 0x94605A, 0.3f), 0x55302C));
-        const uint32_t matWood = r.AddMaterial(Outline(Noise3(Toon(0x8A6450, kTintEarth, MATERIAL_SOLID), 0x76523F, 3.0f, { 1, 8, 1 }, 0x84705F), 0x3E2A21));   // 바랜 회갈색
+        const uint32_t matStone = r.AddMaterial(Stroke(Outline(Noise3(Toon(0xB1A594, kTintStone, MATERIAL_SOLID), 0x958A7C, 4.0f, { 1, 1, 1 }, 0x9C9C76), 0x563E37), 6.0f));   // 이끼 낀 황토빛
+        const uint32_t matStone2 = r.AddMaterial(Stroke(Outline(Noise3(Toon(0x8C847A, kTintStone, MATERIAL_SOLID), 0x756E66, 4.0f, { 1, 1, 1 }, 0x7C7488), 0x30292D), 6.0f));   // 보랏빛 회색
+        // 아래 집·소품의 색은 팔레트(기획/팔레트.png)에 맞췄다 (2026-12-12, 아케인풍 칠과 함께). 선은 먹빛 잉크 #30292D / 짙은 서가목 #563E37.
+        // 디딤돌: 바랜 종이 #D9BDA5 + 벽돌 장미 #C0A092 (이전 #CDBBA0 / #B9A487)
+        const uint32_t matPath = r.AddMaterial(Stroke(Outline(Noise3(Toon(0xD9BDA5, { 0.64f, 0.62f, 0.82f }, MATERIAL_SOLID), 0xC0A092, 5.0f, { 1, 1, 1 }, 0xC9A690), 0x563E37), 6.0f));
+        // 벽: 고서 양피지 #E3CDB8 + 바랜 종이 #D9BDA5, 드문드문 벽돌 장미 #C0A092 (이전 #EADBC4 / #DCC8AE / #E8CDBE)
+        m = Outline(Noise3(Toon(0xE3CDB8, kTintWall, MATERIAL_SOLID), 0xD9BDA5, 2.0f, { 1, 1, 1 }, 0xC0A092, 0.25f), 0x563E37); m.sectionColor = Lin(0xB58E8B);
+        const uint32_t matWall = r.AddMaterial(Stroke(m, 4.5f));
+        // 기둥·보: 짙은 서가목 #563E37 (이전 #5B4235)
+        const uint32_t matBeam = r.AddMaterial(Stroke(Outline(Noise3(Toon(0x563E37, kTintEarth, MATERIAL_SOLID), 0x6A4E3E, 3.0f, { 1, 6, 1 }), 0x30292D), 7.0f));
+        // 지붕: 빛바랜 장미 #B58E8B + 벽돌 장미 #C0A092, 드문드문 광대버섯 적색 #AB5548 (이전 #B9786A / #C28672 / #A8695F)
+        const uint32_t matRoof = r.AddMaterial(Stroke(Outline(Noise3(Toon(0xB58E8B, kTintRoof, MATERIAL_SOLID), 0xC0A092, 3.0f, { 1, 1, 1 }, 0xAB5548, 0.35f), 0x563E37), 4.5f));
+        const uint32_t matRoof2 = r.AddMaterial(Stroke(Outline(Noise3(Toon(0xA58583, kTintRoof, MATERIAL_SOLID), 0xB58E8B, 3.0f, { 1, 1, 1 }, 0xAB5548, 0.35f), 0x563E37), 4.5f));   // 빛바랜 장미와 황혼 모브 사이
+        const uint32_t matWood = r.AddMaterial(Stroke(Outline(Noise3(Toon(0x8A6450, kTintEarth, MATERIAL_SOLID), 0x76523F, 3.0f, { 1, 8, 1 }, 0x84705F), 0x30292D), 7.0f));   // 오래된 참나무 #8A6450 (팔레트 그대로)   // 바랜 회갈색
         m = Outline(Toon(0xFFD9A0, kTintCool, MATERIAL_SOLID | MATERIAL_EMISSIVE), 0x6E4A2A); m.emissive = 2.5f;
         const uint32_t matGlass = r.AddMaterial(m);
         const uint32_t matStalk = r.AddMaterial(Outline(Toon(0xF1E8DC, kTintWhite, MATERIAL_SOLID), 0x7A6E66));
-        const uint32_t matCap = r.AddMaterial(Outline(Toon(0xB8574A, kTintRoof, MATERIAL_SOLID), 0x5A2622));
+        const uint32_t matCap = r.AddMaterial(Outline(Toon(0xAB5548, kTintRoof, MATERIAL_SOLID), 0x5A2622));   // 광대버섯 적색 #AB5548 (팔레트)
 
         // ── 메시
         uint32_t grass[3][3][2];

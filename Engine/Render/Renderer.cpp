@@ -55,6 +55,8 @@ namespace witch
             g.bandSoftness = 1.0f;
             g.brushScale = 2.2f;                           // 지면: 큰 붓자국 (45cm)
             g.brushAmount = 1.0f;
+            g.strokeScale = 3.5f;                          // 붓 면: 지면·단면은 큰 칸 (약 30cm)
+            g.strokeAmount = 0.6f;
             m_matGround = AddMaterial(g);
             m_matSection = AddMaterial(g);
             gpu::GpuMaterial w = g;
@@ -67,6 +69,8 @@ namespace witch
             w.bounceColor = { 0.19f, 0.38f, 0.60f };       // 물이 되비치는 색 (#79A6CC)
             w.brushScale = 1.5f;
             w.brushAmount = 0.5f;
+            w.strokeScale = 0.0f;                          // 물에는 붓 면이 없다
+            w.strokeAmount = 0.0f;
             m_matWater = AddMaterial(w);
         }
         CreateRootSignature();
@@ -732,6 +736,10 @@ namespace witch
         fc.shadeChroma = shadeChroma;
         fc.hueShiftScale = hueShiftScale;
         fc.bandTintScale = bandTintScale;
+        fc.strokeStrength = strokeStrength;
+        fc.edgeLight = edgeLight;
+        fc.handLine = handLine;
+        fc.skyPaint = skyPaint;
         fc.sunSoftTan = std::tan(XMConvertToRadians(sunSoftDeg));
         fc.bounceStrength = bounceStrength;
         fc.bleedIndex = m_bleedB.srv;      // 잡음 제거 마지막 결과

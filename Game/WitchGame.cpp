@@ -34,6 +34,8 @@ namespace witch
             m.bounceColor = m.baseColor;
             m.brushScale = 6.0f;                           // 붓결은 약하게 (0.3), 물체 좌표에 붙는다
             m.brushAmount = 0.3f;
+            m.strokeScale = 14.0f;                         // 붓 면: 인물은 작은 칸 (약 7cm)
+            m.strokeAmount = 0.6f;
             m.baseColor3 = m.baseColor;
             return m;
         }
@@ -53,9 +55,10 @@ namespace witch
         m_witch = BuildWitch();
         const XMFLOAT3 cool{ 0.50f, 0.52f, 0.82f }, earth{ 0.66f, 0.50f, 0.72f }, skin{ 0.95f, 0.66f, 0.72f }, white{ 0.62f, 0.64f, 0.86f };
         std::map<std::string, gpu::GpuMaterial> mats;
-        mats["cloak"]   = WitchMaterial(0x4B3E52, cool, 0x241C2A);
+        // 망토·모자는 팔레트의 저녁 자두 #5A4558 ("모자·망토"), 선은 먹빛 잉크 #30292D (이전 #4B3E52 / #3F3547)
+        mats["cloak"]   = WitchMaterial(0x5A4558, cool, 0x30292D);
         mats["cloakin"] = WitchMaterial(0x6C5A78, cool, 0x2E2436);
-        mats["hat"]     = WitchMaterial(0x3F3547, cool, 0x201A26);
+        mats["hat"]     = WitchMaterial(0x503E50, cool, 0x30292D);
         mats["band"]    = WitchMaterial(0xA88462, earth, 0x4E3A2A);
         mats["skin"]    = WitchMaterial(0xF2DDCB, skin, 0x8A5A50);
         mats["hair"]    = WitchMaterial(0x5A3F3B, cool, 0x2A1C1B);
@@ -68,6 +71,9 @@ namespace witch
         mats["blush"]   = WitchMaterial(0xF2A9A0, skin, 0, 0.0f);
         mats["eyelight"] = WitchMaterial(0xFFFFFF, white, 0, 0.0f);
         mats["eyelight"].flags |= MATERIAL_EMISSIVE;
+        // 붓 면: 얼굴의 작은 부위에는 넣지 않고, 피부는 약하게
+        mats["eye"].strokeScale = mats["blush"].strokeScale = mats["eyelight"].strokeScale = 0.0f;
+        mats["skin"].strokeAmount = 0.35f;
         mats["eyelight"].emissive = 1.0f;
         std::map<std::string, uint32_t> matIds;
         for (auto& [name, m] : mats) matIds[name] = m_renderer.AddMaterial(m);
@@ -103,11 +109,19 @@ namespace witch
             m_renderer.shadeChroma = 1.00f;
             m_renderer.hueShiftScale = 1.0f;
             m_renderer.bandTintScale = 1.0f;
+            m_renderer.strokeStrength = 0.0f;
+            m_renderer.edgeLight = 0.0f;
+            m_renderer.handLine = 0.0f;
+            m_renderer.skyPaint = 0.0f;
         }
         m_renderer.shadeDepth = float(CommandLine::GetNumber(L"--shade-depth", m_renderer.shadeDepth));
         m_renderer.shadeChroma = float(CommandLine::GetNumber(L"--shade-chroma", m_renderer.shadeChroma));
         m_renderer.hueShiftScale = float(CommandLine::GetNumber(L"--hue-shift-scale", m_renderer.hueShiftScale));
         m_renderer.bandTintScale = float(CommandLine::GetNumber(L"--band-tint-scale", m_renderer.bandTintScale));
+        m_renderer.strokeStrength = float(CommandLine::GetNumber(L"--stroke", m_renderer.strokeStrength));
+        m_renderer.edgeLight = float(CommandLine::GetNumber(L"--edge-light", m_renderer.edgeLight));
+        m_renderer.handLine = float(CommandLine::GetNumber(L"--hand-line", m_renderer.handLine));
+        m_renderer.skyPaint = float(CommandLine::GetNumber(L"--sky-paint", m_renderer.skyPaint));
         m_renderer.bounceStrength = float(CommandLine::GetNumber(L"--bounce", m_renderer.bounceStrength));
         m_renderer.bleedStrength = float(CommandLine::GetNumber(L"--bleed", m_renderer.bleedStrength));
         m_beamOverride = float(CommandLine::GetNumber(L"--beams", -1.0));   // 빛 기둥 세기 고정 (시험용, -1 = 숲 연출대로)   // 대체 경로(그림자 맵 + 화면공간 AO) 확인용

@@ -73,7 +73,9 @@ namespace witch
         L.ambientGround = { L.ambientGround.x * bounce, L.ambientGround.y * bounce, L.ambientGround.z * bounce };
 
         // 하늘: 낮 = 목업 world 램프(아래 #F1E4D6, 0.45 #CCD8EE, 위 #86A6DC). 황혼·밤 = 기획안 7.1 팔레트
-        const XMFLOAT3 dayB = SrgbToLinear(0xF1E4D6), dayM = SrgbToLinear(0xCCD8EE), dayT = SrgbToLinear(0x86A6DC);
+        // 낮 하늘은 팔레트 색: 아래 = 고서 양피지 #E3CDB8, 가운데 = 맑은 하늘과 안개 하늘 사이 #AABADA, 위 = 맑은 하늘 #91B2F7
+        // (이전: 목업 world 램프 #F1E4D6 / #CCD8EE / #86A6DC)
+        const XMFLOAT3 dayB = SrgbToLinear(0xE3CDB8), dayM = SrgbToLinear(0xAABADA), dayT = SrgbToLinear(0x91B2F7);
         const XMFLOAT3 duskB = SrgbToLinear(0xE7B79A), duskM = SrgbToLinear(0xB89A9E), duskT = SrgbToLinear(0x947B7B);   // 황혼 모브
         const XMFLOAT3 nightB = SrgbToLinear(0x4A4F72), nightM = SrgbToLinear(0x3A4268), nightT = SrgbToLinear(0x31395D); // 달밤 남색
         L.skyBottom = Lerp(nightB, Lerp(dayB, duskB, dusk), day);
