@@ -36,6 +36,11 @@ namespace witch
         float sunRampFrom = -0.02f;     // 해 높이가 여기서부터
         float sunFullAt = 0.12f;        //   여기까지 오르는 동안 sunLowIntensity → sunIntensity
         float moonIntensity = 0.90f;    // 밤
+        // ── 빛 단계에 얹히는 직사광의 양 (환경광 대비). 밤은 낮보다 적다:
+        //    아케인의 밤은 전체가 어둡고, 밝은 곳은 달빛이 아니라 등불·창 같은 따뜻한 빛이다 (조사 문서 §2.6).
+        //    달빛이 낮의 햇빛만큼 얹히면 잔디가 낮처럼 밝은 초록이 된다 (이전 값 0.50에서 달빛 받는 풀의 밝기 L 0.57).
+        float sunEnergy = 0.50f;        // 낮
+        float moonEnergy = 0.18f;       // 밤
         float handoverAt = -0.04f;      // 해 높이가 여기까지 내려가면 직사광 0. 빛의 방향이 해 ↔ 달로 넘어가는 곳
         float moonFullAt = -0.10f;      // 해 높이가 여기까지 내려가면 달빛이 다 올라온다
 
@@ -52,7 +57,7 @@ namespace witch
         // ── 빛 받는 면에 곱하는 색 (낮 = 목업 LIT)
         DirectX::XMFLOAT3 litDay{ 1.07f, 1.0f, 0.90f }, litGlow{ 1.12f, 0.86f, 0.70f }, litNight{ 0.62f, 0.70f, 0.98f };
         // ── 환경광에 곱하는 색 (그늘 쪽)
-        DirectX::XMFLOAT3 shadeDay{ 1.0f, 1.0f, 1.0f }, shadeGlow{ 0.92f, 0.84f, 0.92f }, shadeNight{ 0.40f, 0.44f, 0.66f };
+        DirectX::XMFLOAT3 shadeDay{ 1.0f, 1.0f, 1.0f }, shadeGlow{ 0.92f, 0.84f, 0.92f }, shadeNight{ 0.27f, 0.31f, 0.54f };   // 밤의 환경광: 팔레트의 달밤 남색 쪽으로 어둡게 (이전 0.40, 0.44, 0.66)
         // ── 환경광의 색 (세기 포함). 위를 보는 면은 하늘빛(차가움), 아래를 보는 면은 지면에서 되비친 빛(따뜻함).
         //    낮: 하늘 (0.86, 0.91, 1.00) × 0.80, 지면 (1.00, 0.92, 0.80) × 0.55. 노을: 하늘이 모브로, 지면이 주황으로.
         //    색은 옅게 둔다 (진하면 그늘의 빨강이 분홍으로 뜬다). 밤은 shadeNight가 곱해져 어둡고 푸르게 된다.

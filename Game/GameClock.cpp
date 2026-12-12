@@ -121,6 +121,7 @@ namespace witch
 
         L.ambient = k.ambient * (k.ambientNightScale + (1.0f - k.ambientNightScale) * day);
         L.litColor = Mix3(k.litNight, k.litDay, k.litGlow, day, glow * day);
+        L.sunEnergy = k.moonEnergy + (k.sunEnergy - k.moonEnergy) * day;
         L.shadeColor = Mix3(k.shadeNight, k.shadeDay, k.shadeGlow, day, glow);
 
         L.ambientSky = Lerp(k.ambientSkyDay, k.ambientSkyGlow, glow * day);
