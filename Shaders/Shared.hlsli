@@ -120,7 +120,7 @@ struct FrameConstants
     float  sunSoftTan;     float bounceStrength; // 해의 겉보기 반지름의 탄젠트 (반그림자 폭) / 지면에서 되비친 빛의 세기
     uint   bleedIndex;     float bleedStrength;  // 주변 물체 색 (AO 레이가 맞은 물체들의 평균색, 잡음 제거 후) / 그 세기
     float  shadeDepth;     float shadeChroma;    // 그늘 단계가 받는 환경광의 비율 (낮출수록 그늘이 깊다) / 그늘 단계의 채도 배율 (전체 채도 vivid가 더 곱해진다)
-    float  padQ1;          float padQ2;
+    float  hueShiftScale;  float bandTintScale;  // 명암 단계의 색상 이동 배율 (재질 hueShiftLit/Shade에 곱함) / 단계마다 더하는 따뜻한·차가운 색의 배율
 };
 
 struct DrawConstants

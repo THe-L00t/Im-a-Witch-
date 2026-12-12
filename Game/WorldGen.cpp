@@ -157,6 +157,7 @@ namespace witch
             m.texMode = TEX_FLAT;
             // 색상 이동 최대각 (회화풍 툰): 식물은 빛 10° / 그늘 18°, 그 밖은 10° / 12°.
             // 그늘 쪽 각을 키운 것은 그림자가 밝기뿐 아니라 색으로도 또렷이 갈리게 하려는 것 (사용자: "그림자 더 확실하게 구분되게")
+            // 이 각은 최대각이고, 렌더러의 hueShiftScale(기본 0.35)이 곱해진다 — 아케인식 그늘 표현을 적용한 뒤로는 실제 이동이 작다.
             const bool plant = (flags & MATERIAL_THIN) != 0;
             m.hueShiftLit = XMConvertToRadians(10.0f);
             m.hueShiftShade = XMConvertToRadians(plant ? 18.0f : 12.0f);

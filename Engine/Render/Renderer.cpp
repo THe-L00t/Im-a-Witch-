@@ -730,6 +730,8 @@ namespace witch
         fc.bandSoft2 = bandSoft2;
         fc.shadeDepth = shadeDepth;
         fc.shadeChroma = shadeChroma;
+        fc.hueShiftScale = hueShiftScale;
+        fc.bandTintScale = bandTintScale;
         fc.sunSoftTan = std::tan(XMConvertToRadians(sunSoftDeg));
         fc.bounceStrength = bounceStrength;
         fc.bleedIndex = m_bleedB.srv;      // 잡음 제거 마지막 결과
