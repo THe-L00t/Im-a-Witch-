@@ -9,7 +9,7 @@ namespace witch
         {
         case SceneId::Title:       return L"타이틀";
         case SceneId::Customize:   return L"커스터마이징";
-        case SceneId::WorldSelect: return L"시작 지형 선택";
+        case SceneId::WorldSelect: return L"우리 마을은 어디에...?";   // 사용자 지시 (2026-12-12): "지형 선택"은 투박하다
         case SceneId::InGame:      return L"인게임";
         default:                   return L"?";
         }

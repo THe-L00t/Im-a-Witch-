@@ -1,5 +1,5 @@
 @echo off
-rem Shader check capture set: saves the same fixed views as BMP (1600x900).
+rem Shader check capture set: saves the same fixed views as BMP (1920x1080).
 rem Usage: capture_set.cmd <out_dir> [hour] [extra args...]
 rem   capture_set.cmd C:\temp\cap             day 10.7
 rem   capture_set.cmd C:\temp\cap 18.3        dusk

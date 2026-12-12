@@ -8,7 +8,7 @@
 namespace witch
 {
     WitchGame::WitchGame()
-        : Application(AppDesc{ L"I'm a Witch", 1600, 900, true })
+        : Application(AppDesc{ L"I'm a Witch", 1920, 1080, true })
     {
     }
 
@@ -27,7 +27,7 @@ namespace witch
         m_scenes.Register(std::make_unique<WorldSelectScene>());
         m_scenes.Register(std::make_unique<InGameScene>());
 
-        // 시작 씬. 타이틀·커스터마이징·시작 지형 선택은 아직 뼈대뿐이라 기본은 인게임이다.
+        // 시작 씬. 타이틀·커스터마이징·"우리 마을은 어디에...?"는 아직 뼈대뿐이라 기본은 인게임이다.
         const std::wstring start = CommandLine::Get(L"--scene");
         m_scenes.Request(start == L"title" ? SceneId::Title : start == L"customize" ? SceneId::Customize
                        : start == L"world" ? SceneId::WorldSelect : SceneId::InGame);

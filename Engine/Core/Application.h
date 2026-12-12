@@ -19,8 +19,8 @@ namespace witch
     struct AppDesc
     {
         std::wstring title = L"Witch";
-        int  width = 1600;
-        int  height = 900;
+        int  width = 1920;    // 기준 해상도 FHD (기획안 11.3 C3)
+        int  height = 1080;
         bool vsync = true;
     };
 

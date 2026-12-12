@@ -1,12 +1,12 @@
 // WitchGame.h — 게임 앱. 렌더러와 씬들을 들고, 프레임마다 지금 씬에 일을 넘긴다.
 //
-// 씬 (Game/Scenes): 타이틀 → 커스터마이징 → 시작 지형 선택 → 인게임. 지금 내용이 있는 것은 인게임뿐이라 기본 시작 씬도 인게임이다.
+// 씬 (Game/Scenes): 타이틀 → 커스터마이징 → "우리 마을은 어디에...?"(시작 지형 정하기) → 인게임. 지금 내용이 있는 것은 인게임뿐이라 기본 시작 씬도 인게임이다.
 //
 // 실행 인자:
 //   --scene title|customize|world|ingame   시작 씬 (기본 ingame)
 //   --scene-tour <N>                       N프레임마다 흐름의 다음 씬으로 넘어가며 돈다 (자동 확인용)
 //   렌더러 조절값: WitchGame.cpp의 ApplyRenderArguments
-// 디버그 키: F1 타이틀 · F2 커스터마이징 · F3 시작 지형 선택 · F4 인게임 · Esc 끝내기
+// 디버그 키: F1 타이틀 · F2 커스터마이징 · F3 우리 마을은 어디에...? · F4 인게임 · Esc 끝내기
 #pragma once
 
 #include "../Engine/Core/Application.h"

@@ -333,8 +333,9 @@ namespace witch
         const uint32_t matWood = r.AddMaterial(Stroke(Outline(Noise3(Toon(0x8A6450, kTintEarth, MATERIAL_SOLID), 0x76523F, 3.0f, { 1, 8, 1 }, 0x84705F), 0x30292D), 7.0f));   // 오래된 참나무 #8A6450 (팔레트 그대로)   // 바랜 회갈색
         m = Outline(Toon(0xFFD9A0, kTintCool, MATERIAL_SOLID | MATERIAL_EMISSIVE), 0x6E4A2A); m.emissive = 2.5f;
         const uint32_t matGlass = r.AddMaterial(m);
-        const uint32_t matStalk = r.AddMaterial(Outline(Toon(0xF1E8DC, kTintWhite, MATERIAL_SOLID), 0x7A6E66));
-        const uint32_t matCap = r.AddMaterial(Outline(Toon(0xAB5548, kTintRoof, MATERIAL_SOLID), 0x5A2622));   // 광대버섯 적색 #AB5548 (팔레트)
+        // 버섯은 식물이다 → 외곽선 없음 (기획안 7.2: 외곽선은 집·소품·인물에만. 식물·지형·물에는 주지 않는다)
+        const uint32_t matStalk = r.AddMaterial(Toon(0xF1E8DC, kTintWhite, MATERIAL_SOLID));
+        const uint32_t matCap = r.AddMaterial(Toon(0xAB5548, kTintRoof, MATERIAL_SOLID));   // 광대버섯 적색 #AB5548 (팔레트)
 
         // ── 메시
         uint32_t grass[3][3][2];
