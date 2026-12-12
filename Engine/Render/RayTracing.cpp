@@ -105,7 +105,7 @@ namespace witch
 
     void RayTracingScene::Build(ID3D12GraphicsCommandList4* cl, const std::vector<MeshHandle>& meshes,
                                 const std::vector<const Instance*>& instances, const std::vector<SkinnedDraw>* skinned,
-                                const TerrainInput& terrain)
+                                const TerrainInput& terrain, const std::vector<gpu::GpuMaterial>& materials)
     {
         // 1) 새 메시 BLAS (한 번만)
         for (uint32_t id : m_pending)
@@ -215,30 +215,33 @@ namespace witch
         auto* descs = reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(t.cpu);
         uint32_t count = 0;
         // id = InstanceID: 셰이더가 맞은 물체의 재질을 알 수 있게 재질 번호를 넣는다 (지형은 RT_TERRAIN_ID).
-        auto push = [&](const XMFLOAT4 rows[3], D3D12_GPU_VIRTUAL_ADDRESS blas, uint32_t id)
+        // mask: 식물(얇은 재질)과 그 밖을 갈라 둔다 — 셰이더가 풀잎끼리의 그림자와 드리운 그림자를 따로 센다.
+        auto push = [&](const XMFLOAT4 rows[3], D3D12_GPU_VIRTUAL_ADDRESS blas, uint32_t id, uint32_t mask)
         {
             if (count >= maxN || !blas) return;
             D3D12_RAYTRACING_INSTANCE_DESC& d = descs[count++];
             std::memset(&d, 0, sizeof(d));
             std::memcpy(d.Transform, rows, sizeof(float) * 12);   // 3x4 행 = Instance.rows 그대로
             d.InstanceID = id & 0xFFFFFF;
-            d.InstanceMask = 0xFF;
+            d.InstanceMask = mask;
             d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
             d.AccelerationStructure = blas;
         };
         for (const Instance* in : instances)
             if (in->mesh < m_blas.size() && m_blas[in->mesh])
-                push(in->rows, m_blas[in->mesh]->GetGPUVirtualAddress(), in->material);
+                push(in->rows, m_blas[in->mesh]->GetGPUVirtualAddress(), in->material,
+                     in->material < materials.size() && (materials[in->material].flags & MATERIAL_THIN) ? RT_MASK_PLANT : RT_MASK_SOLID);
         if (haveTerrain)
         {
             const XMFLOAT4 identity[3] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
-            push(identity, m_terrain.result->GetGPUVirtualAddress(), RT_TERRAIN_ID);
+            push(identity, m_terrain.result->GetGPUVirtualAddress(), RT_TERRAIN_ID, RT_MASK_SOLID);
         }
         if (skinned)
             for (size_t i = 0; i < skinned->size() && i < m_skinned.size(); ++i)
                 if (m_skinned[i].result)
                     push((*skinned)[i].transform.rows, m_skinned[i].result->GetGPUVirtualAddress(),
-                         (*skinned)[i].parts && !(*skinned)[i].parts->empty() ? (*skinned)[i].parts->front().material : 0u);   // 인물: 첫 부위의 재질
+                         (*skinned)[i].parts && !(*skinned)[i].parts->empty() ? (*skinned)[i].parts->front().material : 0u,   // 인물: 첫 부위의 재질
+                         RT_MASK_SOLID);
 
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
         desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;

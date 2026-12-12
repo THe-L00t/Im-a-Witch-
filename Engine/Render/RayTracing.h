@@ -14,6 +14,7 @@
 namespace witch
 {
     namespace rhi { class Device; }
+    namespace gpu { struct GpuMaterial; }
     struct SkinnedDraw;
 
     class RayTracingScene
@@ -31,9 +32,10 @@ namespace witch
         void OnMeshAdded(uint32_t meshId, const MeshHandle& handle, const MeshData& data);
 
         // 명령 목록에 BLAS(새 메시·지형·캐릭터)와 TLAS 빌드를 기록한다. 끝에 UAV 장벽 포함.
+        // materials: 인스턴스 마스크(식물 / 그 밖)를 정하는 데 쓴다.
         void Build(ID3D12GraphicsCommandList4* cl, const std::vector<MeshHandle>& meshes,
                    const std::vector<const Instance*>& instances, const std::vector<SkinnedDraw>* skinned,
-                   const TerrainInput& terrain);
+                   const TerrainInput& terrain, const std::vector<gpu::GpuMaterial>& materials);
 
         uint32_t TlasSrv() const { return m_tlasSrv; }
         uint32_t LastInstanceCount() const { return m_lastInstances; }

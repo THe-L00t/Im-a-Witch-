@@ -155,10 +155,11 @@ namespace witch
             m.noiseStretch = { 1, 1, 1 };
             m.noiseScale = 3.0f;
             m.texMode = TEX_FLAT;
-            // 색상 이동 최대각 (회화풍 툰): 식물은 빛 10° / 그늘 12°, 그 밖은 10° / 10°
+            // 색상 이동 최대각 (회화풍 툰): 식물은 빛 10° / 그늘 18°, 그 밖은 10° / 12°.
+            // 그늘 쪽 각을 키운 것은 그림자가 밝기뿐 아니라 색으로도 또렷이 갈리게 하려는 것 (사용자: "그림자 더 확실하게 구분되게")
             const bool plant = (flags & MATERIAL_THIN) != 0;
             m.hueShiftLit = XMConvertToRadians(10.0f);
-            m.hueShiftShade = XMConvertToRadians(plant ? 12.0f : 10.0f);
+            m.hueShiftShade = XMConvertToRadians(plant ? 18.0f : 12.0f);
             m.bandSoftness = 1.0f;
             m.bounceColor = m.baseColor;   // 주변에 되비치는 색. 정점색으로 칠하는 식물은 아래에서 따로 넣는다
             // 붓결: 식물은 약하게 (풀잎·잎 하나하나의 색 변화가 이미 있다)

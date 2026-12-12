@@ -96,6 +96,8 @@ namespace witch
         m_renderer.bandSoft1 = float(CommandLine::GetNumber(L"--band-soft1", m_renderer.bandSoft1));
         m_renderer.bandSoft2 = float(CommandLine::GetNumber(L"--band-soft2", m_renderer.bandSoft2));
         m_renderer.sunSoftDeg = float(CommandLine::GetNumber(L"--sun-soft", m_renderer.sunSoftDeg));
+        m_renderer.shadeDepth = float(CommandLine::GetNumber(L"--shade-depth", m_renderer.shadeDepth));
+        m_renderer.shadeChroma = float(CommandLine::GetNumber(L"--shade-chroma", m_renderer.shadeChroma));
         m_renderer.bounceStrength = float(CommandLine::GetNumber(L"--bounce", m_renderer.bounceStrength));
         m_renderer.bleedStrength = float(CommandLine::GetNumber(L"--bleed", m_renderer.bleedStrength));
         m_beamOverride = float(CommandLine::GetNumber(L"--beams", -1.0));   // 빛 기둥 세기 고정 (시험용, -1 = 숲 연출대로)   // 대체 경로(그림자 맵 + 화면공간 AO) 확인용

@@ -42,6 +42,9 @@ namespace witch::gpu
 
 // 레이 트레이싱 장면(TLAS)의 InstanceID = 재질 번호. 지형은 이 값 (맞은 자리의 지면 색 지도를 읽는다).
 #define RT_TERRAIN_ID 0xFFFFFF
+// 레이 트레이싱 장면의 인스턴스 마스크: 식물(얇은 재질)과 그 밖을 가른다 — 풀잎끼리의 그림자와 물체가 드리운 그림자를 따로 세려고.
+#define RT_MASK_SOLID 0x01      // 집·소품·인물·줄기·지형
+#define RT_MASK_PLANT 0x02      // 잎·풀·꽃잎 (MATERIAL_THIN)
 
 struct FrameConstants
 {
@@ -86,7 +89,7 @@ struct FrameConstants
     uint  gMaterialIndex;       // G버퍼: (재질 번호 + 1) | 종류 << 16 | 물체 번호 << 18 (0 = 하늘)
     uint  depthIndex;           // 깊이
 
-    uint  visIndex;             // 가시성 (r = 그림자 1 트임, g = AO 1 트임) — 잡음 제거 후
+    uint  visIndex;             // 가시성 (r = 드리운 그림자 1 트임, g = AO 1 트임, b = 풀잎끼리의 그림자 1 트임) — 잡음 제거 후
     uint  displayIndex;         // 합성 결과 (표시 공간)
     uint  bloomIndex;           // 블룸 (1/4 해상도)
     uint  tlasIndex;            // 레이 트레이싱 장면 (RaytracingAccelerationStructure)
@@ -116,6 +119,8 @@ struct FrameConstants
     float  bandSoft1;      float bandSoft2;      // 두 경계의 전이 폭 (ndl 단위, 재질 bandSoftness가 곱해진다)
     float  sunSoftTan;     float bounceStrength; // 해의 겉보기 반지름의 탄젠트 (반그림자 폭) / 지면에서 되비친 빛의 세기
     uint   bleedIndex;     float bleedStrength;  // 주변 물체 색 (AO 레이가 맞은 물체들의 평균색, 잡음 제거 후) / 그 세기
+    float  shadeDepth;     float shadeChroma;    // 그늘 단계가 받는 환경광의 비율 (낮출수록 그늘이 깊다) / 그늘 단계의 채도 배율 (전체 채도 vivid가 더 곱해진다)
+    float  padQ1;          float padQ2;
 };
 
 struct DrawConstants

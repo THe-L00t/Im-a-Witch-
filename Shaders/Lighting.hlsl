@@ -73,18 +73,32 @@ void PixelFootprint(int2 px, float3 P, float3 N, out float3 dx, out float3 dy)
 static const float2 kSub[4] = { float2(0.125, 0.375), float2(0.375, -0.125), float2(-0.125, -0.375), float2(-0.375, 0.125) };
 
 // ── 가시성: 레이 트레이싱 ───────────────────────────────────────
-bool Occluded(float3 o, float3 d, float tmax)
+// mask = 어떤 인스턴스를 볼지 (RT_MASK_SOLID / RT_MASK_PLANT / 0xFF 전부), tmin~tmax = 레이의 구간
+bool Occluded(float3 o, float3 d, float tmin, float tmax, uint mask)
 {
     RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[gFrame.tlasIndex];
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     RayDesc r;
     r.Origin = o;
     r.Direction = d;
-    r.TMin = 0.0;
+    r.TMin = tmin;
     r.TMax = tmax;
-    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFF, r);
+    q.TraceRayInline(tlas, RAY_FLAG_NONE, mask, r);
     q.Proceed();
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+// 식물·지면이 받는 그림자는 둘로 나눠 센다 (사용자 지시 2026-12-12: "그림자 더 확실하게 구분되게"):
+//   드리운 그림자 = 식물이 아닌 것(집·인물·울타리·돌·지형)이 가리거나, 식물이라도 kNearPlant보다 멀리서 가리는 것(나무 수관).
+//                   모양이 또렷해야 한다 → 뭉개지 않는다.
+//   풀잎끼리의 그림자 = kNearPlant 안의 식물이 가리는 것. 잎 하나하나라 화면에서 자글거린다 → 따로 모아 넓게 뭉갠다.
+// 예전에는 둘을 한 값으로 뭉갰고, 마녀·울타리처럼 작은 물체의 그림자가 풀밭에서 사라졌다.
+static const float kNearPlant = 0.35;   // m
+bool CastShadow(float3 o, float3 d, float tmax, bool massed)
+{
+    if (!massed)
+        return Occluded(o, d, 0, tmax, 0xFF);
+    return Occluded(o, d, 0, tmax, RT_MASK_SOLID) || (tmax > kNearPlant && Occluded(o, d, kNearPlant, tmax, RT_MASK_PLANT));
 }
 
 // 맞은 물체의 재질 번호(TLAS InstanceID)와 거리를 돌려준다 — 주변 물체 색을 모을 때 쓴다.
@@ -112,13 +126,13 @@ bool TraceHit(float3 o, float3 d, float tmax, out uint id, out float t)
 
 struct VisOut
 {
-    float2 vis   : SV_Target0;   // r = 그림자 (1 트임), g = AO (1 트임)
+    float4 vis   : SV_Target0;   // r = 드리운 그림자 (1 트임), g = AO (1 트임), b = 풀잎끼리의 그림자 (1 트임, 식물·지면만)
     float4 bleed : SV_Target1;   // rgb = 주변 물체 색 (AO 레이가 맞은 물체들의 평균색, 안 맞은 레이는 0)
 };
-VisOut MakeVis(float sh, float ao, float3 bleed)
+VisOut MakeVis(float sh, float ao, float3 bleed, float shNear = 1.0)
 {
     VisOut o;
-    o.vis = float2(sh, ao);
+    o.vis = float4(sh, ao, shNear, 0);
     o.bleed = float4(bleed, 0);
     return o;
 }
@@ -142,7 +156,8 @@ VisOut PSVisibilityRT(PVOut i)
     // 잎을 비쳐 드는 빛(translucency)이 있는 재질은 해를 등진 면에서도 쏜다: 해가 잎 뒤에서 실제로 보이는지 알아야 한다.
     // 이때는 출발점을 해 쪽으로 띄운다 (법선 쪽으로 띄우면 잎이 제 그림자에 갇힌다).
     float3 L = -gFrame.sunDir;
-    float sh = 1;
+    float sh = 1, shNear = 1;
+    const bool massed = s.material == gFrame.groundMaterial || (m.flags & MATERIAL_THIN) != 0;
     const bool backlit = m.translucency > 0 && dot(s.N, L) <= 0;
     if (backlit)
         o = s.P + L * (eps * 3.0);
@@ -153,7 +168,7 @@ VisOut PSVisibilityRT(PVOut i)
         float3 Tl = normalize(abs(L.y) < 0.9 ? cross(L, kUp) : cross(L, float3(1, 0, 0)));
         float3 Bl = cross(L, Tl);
         float rot = PixelRotation(px);
-        float lit = 0, count = 4;
+        float lit = 0, litNear = 0, count = 4;
         // 원판 위 8점 (황금각 나선) 가운데 홀수 번째 4점 먼저
         [unroll] for (int k = 0; k < 4; ++k)
         {
@@ -163,7 +178,11 @@ VisOut PSVisibilityRT(PVOut i)
             float3 ok = o + fx * kSub[k].x + fy * kSub[k].y;
             // 큐브 밖 물체도 가린다 (사실적). 단, 큐브에 잘린 단면은 목업처럼 바깥에 가리지 않음.
             float tmax = s.kind == PIXEL_SECTION ? CubeExitDistance(ok, d) : 80.0;
-            lit += Occluded(ok, d, tmax) ? 0 : 1;
+            const bool cast = CastShadow(ok, d, tmax, massed);
+            lit += cast ? 0 : 1;
+            // 풀잎끼리의 그림자 (드리운 그림자 속이면 셀 필요 없다 → 트인 것으로 둔다)
+            if (massed)
+                litNear += (cast || !Occluded(ok, d, 0, min(kNearPlant, tmax), RT_MASK_PLANT)) ? 1 : 0;
         }
         // 결과가 섞여 나온 픽셀(그림자 가장자리)만 나머지 4점을 더 쏜다 → 5단계 계단이 9단계로
         if (lit > 0.5 && lit < 3.5)
@@ -175,11 +194,13 @@ VisOut PSVisibilityRT(PVOut i)
                 float3 d = normalize(L + (Tl * cos(a) + Bl * sin(a)) * r);
                 float3 ok = o + fx * kSub[(k2 + 2) & 3].x + fy * kSub[(k2 + 2) & 3].y;
                 float tmax = s.kind == PIXEL_SECTION ? CubeExitDistance(ok, d) : 80.0;
-                lit += Occluded(ok, d, tmax) ? 0 : 1;
+                lit += CastShadow(ok, d, tmax, massed) ? 0 : 1;
             }
             count = 8;
         }
         sh = lit / count;
+        if (massed)
+            shNear = litNear * 0.25;
     }
 
     // AO: 재질의 AO 거리 안에서 가려진 비율 (목업 AO 노드 Distance).
@@ -209,7 +230,7 @@ VisOut PSVisibilityRT(PVOut i)
         ao = 1.0 - float(hits) / n;
         bleed /= n;
     }
-    return MakeVis(sh, ao, bleed);
+    return MakeVis(sh, ao, bleed, shNear);
 }
 
 // ── 가시성: 대체 경로 (그림자 맵 + 화면공간 AO) ──────────────────
@@ -244,29 +265,28 @@ VisOut PSVisibilityRaster(PVOut i)
 }
 
 // ── 잡음 제거: À-trous 5×5, 깊이(평면 거리)·법선으로 가장자리 보존 ──
-// AO는 세 단계 모두 거친다. 그림자는:
-//   식물·지면 = 세 단계 모두 — 풀잎 하나하나의 그림자를 뭉개 큰 덩어리로 만든다 (잘게 섞여 자글거리지 않게).
-//   그 밖 = 첫 단계(간격 1)만 — 반그림자의 계단과 흩은 무늬를 없애고, 형태는 뭉개지 않는다.
+// AO와 주변 물체 색은 세 단계 모두 거친다.
+// 드리운 그림자(r)는 첫 단계(간격 1)만 — 반그림자의 계단과 흩은 무늬를 없애고, 모양은 뭉개지 않는다.
+// 풀잎끼리의 그림자(b, 식물·지면만)는 세 단계 모두 — 잎 하나하나의 그림자를 뭉개 큰 덩어리로 만든다.
 VisOut PSDenoise(PVOut i)
 {
     int2 px = int2(i.pos.xy);
     Texture2D<float4> src = Tex(gDraw.materialId);
     Texture2D<float4> srcBleed = Tex(gDraw.source2);
-    float2 c = src.Load(int3(px, 0)).rg;
+    float3 c = src.Load(int3(px, 0)).rgb;
     float3 cb = srcBleed.Load(int3(px, 0)).rgb;
     Texture2D<uint> gm = ResourceDescriptorHeap[gFrame.gMaterialIndex];
     const uint m0 = gm.Load(int3(px, 0));
     if (m0 == 0)
-        return MakeVis(c.r, c.g, cb);
+        return MakeVis(c.r, c.g, cb, c.b);
     int step = int(gDraw.pass);
     const uint mat0 = (m0 & 0xFFFF) - 1;
     const bool massed = mat0 == gFrame.groundMaterial || (LoadMaterial(mat0).flags & MATERIAL_THIN) != 0;
-    const bool blurShadow = massed || step == 1;
     float3 P0 = PixelWorld(px);
     float3 N0 = normalize(Tex(gFrame.gNormalIndex).Load(int3(px, 0)).xyz);
     float tol = 0.01 + 0.0015 * length(gFrame.cameraPos - P0);
     const float h[5] = { 1.0 / 16, 1.0 / 4, 3.0 / 8, 1.0 / 4, 1.0 / 16 };
-    float sum = 0, sumSh = 0, wsum = 0;
+    float sum = 0, sumSh = 0, sumNear = 0, wsum = 0;
     float3 sumBleed = 0;
     [unroll] for (int y = -2; y <= 2; ++y)
         [unroll] for (int x = -2; x <= 2; ++x)
@@ -278,15 +298,16 @@ VisOut PSDenoise(PVOut i)
             float wz = exp(-abs(dot(Pq - P0, N0)) / tol);
             float wn = pow(saturate(dot(Nq, N0)), 16);
             float w = h[x + 2] * h[y + 2] * wz * wn;
-            const float2 v = src.Load(int3(q, 0)).rg;
+            const float3 v = src.Load(int3(q, 0)).rgb;
             sum += v.g * w;
             sumSh += v.r * w;
+            sumNear += v.b * w;
             sumBleed += srcBleed.Load(int3(q, 0)).rgb * w;
             wsum += w;
         }
     if (wsum <= 0)
-        return MakeVis(c.r, c.g, cb);
-    return MakeVis(blurShadow ? sumSh / wsum : c.r, sum / wsum, sumBleed / wsum);
+        return MakeVis(c.r, c.g, cb, c.b);
+    return MakeVis(step == 1 ? sumSh / wsum : c.r, sum / wsum, sumBleed / wsum, massed ? sumNear / wsum : c.b);
 }
 
 // ── 툰 결정 ─────────────────────────────────────────────────────
@@ -311,12 +332,13 @@ float4 PSResolve(PVOut i) : SV_Target
     if (s.kind == PIXEL_UNLIT)
         return float4(albedo, 1);
     GpuMaterial m = LoadMaterial(s.material);
-    float2 vis = Tex(gFrame.visIndex).Load(int3(px, 0)).rg;
+    float3 vis = Tex(gFrame.visIndex).Load(int3(px, 0)).rgb;
     if (gFrame.debugView == 5) vis.r = 1;   // 확인용: 그림자 끔 (나머지는 그대로)
-    // 식물·지면: 뭉갠 그림자를 다시 또렷한 덩어리로 (경계는 부드럽게). 뭉갠 값을 그대로 쓰면 넓은 범위가 어중간한 색이 된다.
+    // 식물·지면: 넓게 뭉갠 '풀잎끼리의 그림자'를 덩어리로 만들어 드리운 그림자에 곱한다. 드리운 그림자(vis.r)는 뭉개지 않아 모양이 그대로다.
+    // 풀잎끼리의 그림자는 빛을 35%까지만 줄인다. 전부 반영하면 햇빛 드는 풀밭의 절반이 그늘색이 되어,
+    // 정작 물체가 드리운 그림자와 구분이 안 됐다 (풀 속의 어두움은 AO가 이미 나타낸다).
     if (s.material == gFrame.groundMaterial || (m.flags & MATERIAL_THIN) != 0)
-        vis.r = smoothstep(0.15, 0.55, vis.r);   // 풀끼리 가리는 몫이 있어 평균이 0.5보다 낮다 → 기준을 낮춰 햇빛 드는 풀밭을 살린다
-
+        vis.r *= lerp(0.65, 1.0, smoothstep(0.15, 0.55, vis.b));
     const bool underground = s.kind == PIXEL_SECTION || s.material == gFrame.sectionMaterial;
     const float3 bleed = Tex(gFrame.bleedIndex).Load(int3(px, 0)).rgb;
     // 붓결: 고정된 물체는 세계 좌표로 여기서 계산한다 (화면 픽셀당 한 번. G버퍼 패스에서 하면 풀의 겹쳐 그리기만큼 계산된다).

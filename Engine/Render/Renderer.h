@@ -103,7 +103,11 @@ namespace witch
         float    bandT1 = 0.40f;         // 그늘↔중간 경계의 빛값
         float    bandT2Scale = 0.44f;    // 중간↔빛 경계 = bandT1 + bandT2Scale × 해 세기 (낮: ndl 0.58)
         float    bandSoft1 = 0.06f, bandSoft2 = 0.10f;   // 전이 폭 (ndl 단위)
-        float    sunSoftDeg = 1.2f;      // 해의 겉보기 반지름(도): 클수록 드리운 그림자의 가장자리가 넓게 번진다
+        float    shadeDepth = 0.60f;     // 그늘 단계가 받는 환경광의 비율: 낮출수록 그늘이 깊다
+        float    shadeChroma = 1.00f;    // 그늘 단계의 채도 배율 (중간 1.25, 빛 1.10). 1.20이었다 — 사용자: "그림자에서는 채도 살짝 뺄 수 있어?"
+                                         // 0.85 아래는 그늘이 회청색 막처럼 보이고 붉은 버섯·나무판자가 탁해진다 (2026-12-12 비교)
+        float    sunSoftDeg = 0.3f;      // 해의 겉보기 반지름(도): 클수록 드리운 그림자의 가장자리가 넓게 번진다.
+                                         // 1.2°에서는 잎 그림자가 형체 없이 번졌다 → 모양이 읽히는 0.3°로
         float    bounceStrength = 0.35f; // 지면에서 되비친 빛의 세기
         float    bleedStrength = 1.0f;   // 주변 물체 색 반사의 세기
         // 조정용 덮어쓰기 (음수 = 조명 값 그대로)

@@ -295,7 +295,10 @@ float SoftStep(float edge, float soft, float x)
 // 계산은 사실적, 표현은 단계적:
 //   sh = 픽셀 안 표본 중 햇빛이 닿는 비율 (레이 트레이싱 또는 그림자 맵), ao = 실제 기하로 계산한 가림 (1 = 트임)
 // 명암 3단 — 세 단계의 차이는 얹히는 햇빛의 양이다:
-//   그늘 = 환경광만 / 중간 = 환경광 + 햇빛 35% / 빛 = 환경광 80% + 햇빛 전부.
+//   그늘 = 환경광 × shadeDepth / 중간 = 환경광(그늘과 빛의 중간) + 햇빛 35% / 빛 = 환경광 80% + 햇빛 전부.
+//   그늘은 두 가지다: 그림자가 드리운 곳과 해를 등진 면. 집·소품·인물은 둘이 같은 색이고, 식물만 해를 등진 잎을 덜 깊게 한다.
+//   shadeDepth는 그늘의 깊이다 (사용자 지시 2026-12-12: "그림자 더 확실하게 구분되게"). 빛 단계는 건드리지 않는다 —
+//   햇빛을 키워 대비를 내면 풀이 노래지기 때문에, 그늘 쪽만 어둡게 한다.
 //   빛값 = 해 세기 × ndl + 환경광 × AO. 경계는 bandT1(그늘↔중간)과 bandT1 + bandT2Scale × 해 세기(중간↔빛).
 //   표본별로 단계를 정한 뒤 sh로 섞는다 → 드리운 그림자의 가장자리에 중간색 띠가 끼지 않는다.
 // 환경광은 색을 가진 빛이다: 위를 보는 면은 하늘색(차가움), 아래를 보는 면은 지면에서 되비친 색(따뜻함).
@@ -330,8 +333,11 @@ PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool unde
     float T2 = gFrame.bandT1 + gFrame.bandT2Scale * S;
     float L0 = gFrame.ambient * ao;   // 그림자 속 표본의 빛값
     float L1 = S * ndl + L0 + brush * 0.03 * S;   // 햇빛이 닿는 표본의 빛값 (+ 붓결로 경계를 흔듦)
-    float wMid = lerp(SoftStep(gFrame.bandT1, s1, L0), SoftStep(gFrame.bandT1, s1, L1), sh);
+    float wMidSh = SoftStep(gFrame.bandT1, s1, L0), wMidSun = SoftStep(gFrame.bandT1, s1, L1);
+    float wMid = lerp(wMidSh, wMidSun, sh);
     float wLit = min(lerp(SoftStep(T2, s2, L0), SoftStep(T2, s2, L1), sh), wMid);
+    // 그늘 단계의 몫(1 - wMid)을 둘로 가른다: 그림자가 드리워 어두운 것(wCast)과, 햇빛은 닿지만 해를 등져 어두운 것(wForm)
+    float wCast = (1.0 - sh) * (1.0 - wMidSh), wForm = sh * (1.0 - wMidSun);
 
     // 빛: 환경광(방향에 따라 하늘색 ↔ 지면색, AO로 부드럽게 줄어듦)과 해
     float3 E = lerp(gFrame.ambientGround, gFrame.ambientSky, N.y * 0.5 + 0.5) * gFrame.shadeColor;
@@ -364,17 +370,29 @@ PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool unde
     float3 lab = LinearToOklab(base);
     lab.x *= 1.0 + 0.035 * brush;                    // 붓결: 밝기 ±3.5%
     float bc = 1.0 + 0.10 * brush, ba = 0.07 * brush;   // 채도 ±10%, 색상 ±4°
-    float3 aShade = BandColor(lab, -m.hueShiftShade + ba, 1.20 * gFrame.vivid * bc, -0.060);
+    float3 aShade = BandColor(lab, -m.hueShiftShade + ba, gFrame.shadeChroma * gFrame.vivid * bc, -0.075);
+    // 식물은 "해를 등진 잎"을 드리운 그림자처럼 깊게·차갑게·탁하게 칠하지 않는다 (formDeep = 얼마나 따라가는지, 0 = 전혀).
+    // 풀잎은 법선이 제각각이라 햇빛 드는 풀밭에도 해를 등진 잎이 많이 섞여 있다. 그것까지 그림자 색으로 칠하면
+    // 풀밭 전체가 어두워질 뿐 드리운 그림자와의 차이는 그대로였다 (2026-12-12 측정, 풀의 빛-그늘 밝기 차:
+    // 가르기 전 0.147 → 0.138, formDeep 0.35 → 0.160, formDeep 0 → 0.175).
+    // 집·소품·인물은 해를 등진 면과 드리운 그림자가 같은 색이어야 형태가 맞으므로 가르지 않는다.
+    const float formDeep = (m.flags & MATERIAL_THIN) ? 0.0 : 1.0;
+    float3 aForm = aShade;
+    if (formDeep < 1.0)
+        aForm = BandColor(lab, -m.hueShiftShade * lerp(0.67, 1.0, formDeep) + ba,
+                          lerp(1.20, gFrame.shadeChroma, formDeep) * gFrame.vivid * bc, lerp(-0.060, -0.075, formDeep));
+    const float dForm = lerp(1.0, gFrame.shadeDepth, formDeep);
     float3 aMid   = BandColor(lab, 0.5 * (m.hueShiftLit - m.hueShiftShade) + ba, 1.25 * gFrame.vivid * bc, -0.018);
     float3 aLit   = BandColor(lab, m.hueShiftLit + ba, 1.10 * gFrame.vivid * bc, 0.015);
 
     // 바닥값: 아주 어두운 기본색(풀 아래 흙)이 그늘에서 검게 죽지 않게, 기본색의 색상만 가진 옅은 빛을 더한다 (s1 규칙 2에서 가져옴)
-    float3 lift = base / max(max(base.r, base.g), max(base.b, 1e-4)) * E * 0.04;
+    float3 lift = base / max(max(base.r, base.g), max(base.b, 1e-4)) * E * (0.04 * lerp(1.0, gFrame.shadeDepth, 0.6));   // 그늘을 깊게 하면 바닥값도 따라 낮춘다
 
-    float3 cShade = aShade * E * tint + lift;
-    float3 cMid   = aMid * (E * lerp(1.0.xxx, tint, 0.5) + sun * 0.35) + lift * 0.5;
-    float3 cLit   = aLit * (E * 0.80 + sun);
-    float3 c = cShade * (1.0 - wMid) + cMid * (wMid - wLit) + cLit * wLit;
+    float3 cCast = aShade * E * tint * gFrame.shadeDepth + lift;   // 드리운 그림자 속
+    float3 cForm = aForm * E * tint * dForm + lift;                // 해를 등진 면
+    float3 cMid  = aMid * (E * lerp(1.0.xxx, tint, 0.5) * lerp(dForm, 1.0, 0.5) + sun * 0.35) + lift * 0.5;
+    float3 cLit  = aLit * (E * 0.80 + sun);
+    float3 c = cCast * wCast + cForm * wForm + cMid * (wMid - wLit) + cLit * wLit;
 
     // 잎을 비쳐 드는 빛 (식물): 해가 잎 뒤에 있고 실제로 보이면, 해를 등진 면이 노랑 연두로 밝아진다 → 수관 가장자리가 빛난다.
     // DICE의 근사식: 법선 쪽으로 조금 휜 빛 방향과 시선이 마주 볼수록 밝다. sh = 해 쪽으로 쏜 레이의 결과.

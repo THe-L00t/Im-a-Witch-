@@ -16,7 +16,7 @@ namespace witch
         constexpr DXGI_FORMAT kHdrFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
         constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;
         constexpr uint32_t kGapMapSize = LightShafts::kGridSize;
-        constexpr DXGI_FORMAT kVisFormat = DXGI_FORMAT_R16G16_FLOAT;   // 그림자, AO
+        constexpr DXGI_FORMAT kVisFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;   // 드리운 그림자, AO, 풀잎끼리의 그림자
         constexpr DXGI_FORMAT kBleedFormat = DXGI_FORMAT_R11G11B10_FLOAT;   // 주변 물체 색
 
         std::vector<uint8_t> ReadFileBytes(const std::wstring& path)
@@ -728,6 +728,8 @@ namespace witch
         fc.bandT2Scale = bandT2Scale;
         fc.bandSoft1 = bandSoft1;
         fc.bandSoft2 = bandSoft2;
+        fc.shadeDepth = shadeDepth;
+        fc.shadeChroma = shadeChroma;
         fc.sunSoftTan = std::tan(XMConvertToRadians(sunSoftDeg));
         fc.bounceStrength = bounceStrength;
         fc.bleedIndex = m_bleedB.srv;      // 잡음 제거 마지막 결과
@@ -783,7 +785,7 @@ namespace witch
             }
             m_rtInstances = m_visible;
             m_rtInstances.insert(m_rtInstances.end(), m_casters.begin(), m_casters.end());
-            m_rtScene.Build(cl4.Get(), m_meshes, m_rtInstances, view.skinned, ti);
+            m_rtScene.Build(cl4.Get(), m_meshes, m_rtInstances, view.skinned, ti, m_materials);
         }
         // 그림자 맵: 대체 경로의 그림자 + 빛 기둥 자리 찾기(가끔)
         if (!rt || detect)
