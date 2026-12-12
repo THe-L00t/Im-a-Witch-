@@ -80,6 +80,12 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="GameClock.h" />
+    <ClInclude Include="Scenes\CustomizeScene.h" />
+    <ClInclude Include="Scenes\InGameScene.h" />
+    <ClInclude Include="Scenes\Scene.h" />
+    <ClInclude Include="Scenes\SceneManager.h" />
+    <ClInclude Include="Scenes\TitleScene.h" />
+    <ClInclude Include="Scenes\WorldSelectScene.h" />
     <ClInclude Include="StandInMeshes.h" />
     <ClInclude Include="WitchGame.h" />
     <ClInclude Include="WitchModel.h" />
@@ -88,6 +94,11 @@
   <ItemGroup>
     <ClCompile Include="GameClock.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="Scenes\CustomizeScene.cpp" />
+    <ClCompile Include="Scenes\InGameScene.cpp" />
+    <ClCompile Include="Scenes\SceneManager.cpp" />
+    <ClCompile Include="Scenes\TitleScene.cpp" />
+    <ClCompile Include="Scenes\WorldSelectScene.cpp" />
     <ClCompile Include="StandInMeshes.cpp" />
     <ClCompile Include="WitchGame.cpp" />
     <ClCompile Include="WitchModel.cpp" />

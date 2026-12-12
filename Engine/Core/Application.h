@@ -41,6 +41,7 @@ namespace witch
         virtual std::wstring StatusText() const { return {}; }   // 창 제목에 붙일 정보
 
         void RequestQuit() { m_quit = true; }
+        void SkipElapsedTime() { m_timer.SkipElapsed(); }   // 오래 걸린 일(불러오기) 뒤에: 그 시간을 다음 프레임 dt에 넣지 않는다
         std::wstring AssetPath(const std::wstring& relative) const;   // 실행 파일 폴더 기준
 
         Window&       GetWindow() { return m_window; }

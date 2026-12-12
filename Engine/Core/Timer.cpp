@@ -19,6 +19,13 @@ namespace witch
         m_total = 0.0;
     }
 
+    void Timer::SkipElapsed()
+    {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        m_last = now.QuadPart;
+    }
+
     float Timer::Tick()
     {
         LARGE_INTEGER now;
