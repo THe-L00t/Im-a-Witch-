@@ -113,7 +113,8 @@ namespace witch::rhi
     private:
         struct PendingUpload
         {
-            ComPtr<ID3D12Resource> staging;
+            ID3D12Resource*        staging = nullptr;   // 임시 버퍼 덩어리 (m_staging이 들고 있다)
+            UINT64                 stagingOffset = 0;
             ID3D12Resource*        dst = nullptr;
             UINT64                 dstOffset = 0;
             UINT64                 size = 0;
@@ -121,6 +122,17 @@ namespace witch::rhi
             bool                   isTexture = false;
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
         };
+
+        // 정적 업로드의 임시 버퍼. 업로드마다 버퍼를 하나씩 만들지 않고 큰 덩어리를 잘라 쓴다
+        // (메시·재질 수백 건을 올려도 버퍼는 몇 개 — 세계를 스트리밍할 때 자원 생성으로 멈칫하지 않게).
+        struct StagingChunk
+        {
+            ComPtr<ID3D12Resource> buffer;
+            uint8_t* cpu = nullptr;
+            UINT64   size = 0, used = 0;
+        };
+        static constexpr UINT64 kStagingChunkBytes = 8ull * 1024 * 1024;
+        uint8_t* AllocateStaging(UINT64 size, UINT64 alignment, ID3D12Resource*& buffer, UINT64& offset);
 
         // 서술자 힙 하나와 빈 자리 목록. 세 힙(바인드리스·RTV·DSV)이 같은 방식으로 번호를 내준다.
         struct DescriptorPool
@@ -177,6 +189,8 @@ namespace witch::rhi
         UINT64                            m_transientOffset = 0;
 
         std::vector<PendingUpload>              m_pendingUploads;
+        std::vector<StagingChunk>               m_staging;         // 아직 복사되지 않은 업로드가 쓰는 덩어리들
+        bool                                    m_uploadLogged = false;
         std::vector<ComPtr<ID3D12Resource>>     m_releaseQueue[kFrameCount];
         std::vector<uint32_t>                   m_descriptorReleaseQueue[kFrameCount];
 

@@ -1,6 +1,7 @@
 #include "Device.h"
 #include "D3D12Helpers.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -181,6 +182,7 @@ namespace witch::rhi
             m_transientCpu[i] = nullptr;
         }
         m_pendingUploads.clear();
+        m_staging.clear();
         DrainDebugMessages();
         if (m_infoQueue)
             LogLine(L"[rhi] D3D12 디버그 메시지 합계: 오류 %u, 경고 %u", m_debugErrors, m_debugWarnings);
@@ -459,12 +461,7 @@ namespace witch::rhi
         if (size == 0)
             return;
         PendingUpload u;
-        u.staging = CreateBuffer(size, D3D12_HEAP_TYPE_UPLOAD);
-        void* mapped = nullptr;
-        D3D12_RANGE noRead{ 0, 0 };
-        WITCH_CHECK(u.staging->Map(0, &noRead, &mapped));
-        memcpy(mapped, data, static_cast<size_t>(size));
-        u.staging->Unmap(0, nullptr);
+        memcpy(AllocateStaging(size, 16, u.staging, u.stagingOffset), data, static_cast<size_t>(size));
         u.dst = dst;
         u.dstOffset = dstOffset;
         u.size = size;
@@ -480,19 +477,43 @@ namespace witch::rhi
         UINT rows = 0;
         UINT64 rowSize = 0;
         m_device->GetCopyableFootprints(&desc, 0, 1, 0, &u.footprint, &rows, &rowSize, &total);
-        u.staging = CreateBuffer(total, D3D12_HEAP_TYPE_UPLOAD);
-        uint8_t* mapped = nullptr;
-        D3D12_RANGE noRead{ 0, 0 };
-        WITCH_CHECK(u.staging->Map(0, &noRead, reinterpret_cast<void**>(&mapped)));
+        // 텍스처 데이터는 임시 버퍼 안에서 512바이트 경계에 놓아야 한다
+        uint8_t* mapped = AllocateStaging(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, u.staging, u.stagingOffset);
         const uint8_t* src = static_cast<const uint8_t*>(data);
         for (UINT y = 0; y < rows; ++y)
-            memcpy(mapped + u.footprint.Offset + static_cast<UINT64>(y) * u.footprint.Footprint.RowPitch,
-                   src + static_cast<UINT64>(y) * rowBytes, rowBytes);
-        u.staging->Unmap(0, nullptr);
+            memcpy(mapped + static_cast<UINT64>(y) * u.footprint.Footprint.RowPitch, src + static_cast<UINT64>(y) * rowBytes, rowBytes);
+        u.footprint.Offset = u.stagingOffset;
         u.dst = dst;
         u.readState = finalState;
         u.isTexture = true;
         m_pendingUploads.push_back(std::move(u));
+    }
+
+    uint8_t* Device::AllocateStaging(UINT64 size, UINT64 alignment, ID3D12Resource*& buffer, UINT64& offset)
+    {
+        if (!m_staging.empty())
+        {
+            StagingChunk& c = m_staging.back();
+            const UINT64 at = dx::AlignUp(c.used, alignment);
+            if (at + size <= c.size)
+            {
+                c.used = at + size;
+                buffer = c.buffer.Get();
+                offset = at;
+                return c.cpu + at;
+            }
+        }
+        // 새 덩어리 (큰 업로드는 그 크기만큼). 복사가 끝난 프레임 뒤에 통째로 놓는다.
+        StagingChunk c;
+        c.size = std::max(size, kStagingChunkBytes);
+        c.buffer = CreateBuffer(c.size, D3D12_HEAP_TYPE_UPLOAD);
+        D3D12_RANGE noRead{ 0, 0 };
+        WITCH_CHECK(c.buffer->Map(0, &noRead, reinterpret_cast<void**>(&c.cpu)));
+        c.used = size;
+        m_staging.push_back(std::move(c));
+        buffer = m_staging.back().buffer.Get();
+        offset = 0;
+        return m_staging.back().cpu;
     }
 
     void Device::FlushUploads(ID3D12GraphicsCommandList* cl)
@@ -510,22 +531,31 @@ namespace witch::rhi
                 dst.pResource = u.dst;
                 dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
                 D3D12_TEXTURE_COPY_LOCATION src{};
-                src.pResource = u.staging.Get();
+                src.pResource = u.staging;
                 src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
                 src.PlacedFootprint = u.footprint;
                 cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
             }
             else
             {
-                cl->CopyBufferRegion(u.dst, u.dstOffset, u.staging.Get(), 0, u.size);
+                cl->CopyBufferRegion(u.dst, u.dstOffset, u.staging, u.stagingOffset, u.size);
             }
             bool seen = false;
             for (auto& t : touched)
                 if (t.first == u.dst) { t.second |= u.readState; seen = true; break; }
             if (!seen)
                 touched.emplace_back(u.dst, u.readState);
-            m_releaseQueue[m_frameSlot].push_back(std::move(u.staging));
         }
+        if (!m_uploadLogged)
+        {
+            UINT64 bytes = 0;
+            for (const StagingChunk& c : m_staging) bytes += c.used;
+            LogLine(L"[rhi] 첫 업로드: %zu건, 임시 버퍼 %zu개 (%.1f MB)", m_pendingUploads.size(), m_staging.size(), double(bytes) / (1 << 20));
+            m_uploadLogged = true;
+        }
+        for (StagingChunk& c : m_staging)
+            m_releaseQueue[m_frameSlot].push_back(std::move(c.buffer));   // GPU가 복사를 마친 뒤 놓는다
+        m_staging.clear();
 
         std::vector<D3D12_RESOURCE_BARRIER> barriers;
         for (auto& t : touched)
