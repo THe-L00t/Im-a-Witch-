@@ -190,6 +190,8 @@ namespace witch
         // 붓 면 (아케인풍 칠): 1m에 붓 자국 칸이 scale개. 집·소품·돌에만 쓴다.
         // 식물(풀·꽃·잎·낙엽·줄기·버섯)에는 쓰지 않는다 — 종을 형태와 색으로 구분해야 하므로 색과 면을 흔들지 않는다.
         gpu::GpuMaterial Stroke(gpu::GpuMaterial m, float scale, float amount = 1.0f) { m.strokeScale = scale; m.strokeAmount = amount; return m; }
+        // 나무결: 재질 얼룩을 조각의 길이 방향(정점의 붓·결 방향)으로 g배 늘인다. 세운 기둥도 눕힌 널도 제 길이 방향으로 결이 난다.
+        gpu::GpuMaterial Grain(gpu::GpuMaterial m, float g) { m.grain = g; return m; }
 
         // Blender 좌표(x, y, z위)의 상자 → 메시
         MeshData BoxB(XMFLOAT3 mn, XMFLOAT3 mx)
@@ -340,11 +342,11 @@ namespace witch
         m = Outline(Noise3(Toon(0xE3CDB8, kTintWall, MATERIAL_SOLID), 0xD9BDA5, 2.0f, { 1, 1, 1 }, 0xC0A092, 0.25f), 0x563E37); m.sectionColor = Lin(0xB58E8B);
         const uint32_t matWall = r.AddMaterial(Stroke(m, 4.5f));
         // 기둥·보: 짙은 서가목 #563E37 (이전 #5B4235)
-        const uint32_t matBeam = r.AddMaterial(Stroke(Outline(Noise3(Toon(0x563E37, kTintEarth, MATERIAL_SOLID), 0x6A4E3E, 3.0f, { 1, 6, 1 }), 0x30292D), 7.0f));
+        const uint32_t matBeam = r.AddMaterial(Grain(Stroke(Outline(Noise3(Toon(0x563E37, kTintEarth, MATERIAL_SOLID), 0x6A4E3E, 3.0f, { 1, 6, 1 }), 0x30292D), 7.0f), 6.0f));
         // 지붕: 빛바랜 장미 #B58E8B + 벽돌 장미 #C0A092, 드문드문 광대버섯 적색 #AB5548 (이전 #B9786A / #C28672 / #A8695F)
         const uint32_t matRoof = r.AddMaterial(Stroke(Outline(Noise3(Toon(0xB58E8B, kTintRoof, MATERIAL_SOLID), 0xC0A092, 3.0f, { 1, 1, 1 }, 0xAB5548, 0.35f), 0x563E37), 4.5f));
         const uint32_t matRoof2 = r.AddMaterial(Stroke(Outline(Noise3(Toon(0xA58583, kTintRoof, MATERIAL_SOLID), 0xB58E8B, 3.0f, { 1, 1, 1 }, 0xAB5548, 0.35f), 0x563E37), 4.5f));   // 빛바랜 장미와 황혼 모브 사이
-        const uint32_t matWood = r.AddMaterial(Stroke(Outline(Noise3(Toon(0x8A6450, kTintEarth, MATERIAL_SOLID), 0x76523F, 3.0f, { 1, 8, 1 }, 0x84705F), 0x30292D), 7.0f));   // 오래된 참나무 #8A6450 (팔레트 그대로)   // 바랜 회갈색
+        const uint32_t matWood = r.AddMaterial(Grain(Stroke(Outline(Noise3(Toon(0x8A6450, kTintEarth, MATERIAL_SOLID), 0x76523F, 3.0f, { 1, 8, 1 }, 0x84705F), 0x30292D), 7.0f), 8.0f));   // 오래된 참나무 #8A6450 (팔레트 그대로)   // 바랜 회갈색
         m = Outline(Toon(0xFFD9A0, kTintCool, MATERIAL_SOLID | MATERIAL_EMISSIVE), 0x6E4A2A); m.emissive = 2.5f;
         const uint32_t matGlass = r.AddMaterial(m);
         // 버섯은 식물이다 → 외곽선 없음 (기획안 7.2: 외곽선은 집·소품·인물에만. 식물·지형·물에는 주지 않는다)
@@ -467,6 +469,7 @@ namespace witch
                 {
                     XMVECTOR p = XMVectorSet(c.x, c.y, c.z, 0) + along * (-sl / 2 + (k + 0.5f) * sl / 6) + nrm * 0.085f;
                     MeshData sh = Shapes::Box({ 0, 0, 0 }, { sl / 6 * 0.92f / 2, 0.025f, (Y1 - Y0 + 0.6f) / 2 }, PackColor({ 1, 1, 1 }));
+                    sh.SetFlow({ 0, 0, 0 });   // 지붕 널은 길쭉하지만 지붕은 경사를 따라 칠한다 → 방향을 비워 "면 위에서 위쪽"으로
                     sh.Transform(rot * XMMatrixTranslationFromVector(p));
                     (k % 2 ? roofB : roofA).Append(sh);
                 }

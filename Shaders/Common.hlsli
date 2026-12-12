@@ -254,23 +254,34 @@ void StrokeCell(float3 p, out float h, out float edge, out float3 center)
     edge = saturate((sqrt(d2) - sqrt(d1)) * 2.5);
 }
 
-// 붓 자국의 방향: 칸을 "면 위에서 위쪽을 가리키는 방향"으로 k배 길쭉하게 만드는 좌표 변환과 그 역변환.
-//   벽·기둥은 위아래로, 지붕은 경사를 따라 길쭉한 칸이 된다. 위·아래를 보는 면은 늘리지 않는다.
-//   n = 물체 좌표의 법선. 반환값의 w = 줄인 비율 (역변환에 쓴다).
-float4 StrokeSquash(float3 p, float3 n, float k)
+// 붓 자국의 방향 (아케인: 붓 자국은 형태를 따라간다 — 널·보는 길이 방향, 팔다리는 뻗은 방향, 벽은 위아래, 지붕은 경사).
+//   flow = 정점이 가진 붓·결 방향 (물체 좌표. 0이면 없음), n = 물체 좌표의 법선.
+//   방향이 있으면 그 방향(면 위로 눕힌 것)으로, 없으면 "면 위에서 위쪽을 가리키는 방향"으로 칸을 k배 길쭉하게 만든다.
+//   위·아래를 보는 면에 방향이 없으면 늘이지 않는다.
+//   u = 늘이는 축, s = 그 축으로 좌표를 줄이는 비율 (StrokeSquash / StrokeUnsquash에 넘긴다).
+float3 UnpackFlow(uint f)
 {
-    float3 u = kUp - n * n.y;
+    if ((f >> 30) == 0)
+        return 0.0.xxx;
+    return normalize(float3(f & 1023, (f >> 10) & 1023, (f >> 20) & 1023) / 1023.0 * 2.0 - 1.0);
+}
+void StrokeAxis(float3 n, float3 flow, float k, out float3 u, out float s)
+{
+    const float3 along = flow - n * dot(flow, n);
+    const float la = length(along);
+    if (la > 0.2)
+    {
+        u = along / la;
+        s = 1.0 / k;
+        return;
+    }
+    u = kUp - n * n.y;
     const float l = length(u);
-    const float s = 1.0 - (1.0 - 1.0 / k) * smoothstep(0.3, 0.6, l);
     u /= max(l, 1e-4);
-    return float4(p - u * (dot(p, u) * (1.0 - s)), s);
+    s = 1.0 - (1.0 - 1.0 / k) * smoothstep(0.3, 0.6, l);
 }
-float3 StrokeUnsquash(float3 q, float3 n, float s)
-{
-    float3 u = kUp - n * n.y;
-    u /= max(length(u), 1e-4);
-    return q + u * (dot(q, u) * (1.0 / s - 1.0));
-}
+float3 StrokeSquash(float3 p, float3 u, float s)   { return p - u * (dot(p, u) * (1.0 - s)); }
+float3 StrokeUnsquash(float3 q, float3 u, float s) { return q + u * (dot(q, u) * (1.0 / s - 1.0)); }
 
 // ── 그림자 ──────────────────────────────────────────────────────
 // 그림자 맵 비교 한 번 (섞지 않음: 0 또는 1). 반그림자·PCF 없음.

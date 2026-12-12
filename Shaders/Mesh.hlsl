@@ -10,6 +10,7 @@ struct VSOut
     float2 uv  : TEXCOORD0;   // 텍스처 좌표 (아틀라스의 제 타일). 텍스처 없는 잎 재질은 u = 0 / 0.5(주맥) / 1, v = 잎밑 0 → 잎끝 1로 잎맥을 그린다
     float3 lp  : LOCALPOS;    // 물체 좌표 (질감 노이즈 — 목업과 같이 물체에 붙어 움직임)
     float3 ln  : LOCALNRM;    // 물체 좌표의 법선 (붓 자국의 방향을 정한다. 뼈대 캐릭터는 기본 자세의 법선)
+    float3 flow : FLOW;       // 물체 좌표의 붓·결 방향 (없으면 0. 뼈대 캐릭터는 기본 자세의 방향)
     nointerpolation uint oid : OBJECTID;   // 물체 번호 (외곽선용, 14비트)
     nointerpolation float3 ioff : INSTOFF; // 개체마다 다른 무늬 어긋남 (같은 메시의 돌들이 같은 무늬가 되지 않게)
 };
@@ -68,6 +69,7 @@ VSOut Transform(uint vid, uint iid)
     o.uv = v.uv;
     o.lp = v.position;
     o.ln = v.normal;
+    o.flow = UnpackFlow(v.flow);
     // 물체 번호: 프레임 업로드 영역 안의 인스턴스 순번을 섞어 14비트로 (0은 지형·물). 뼈대 캐릭터의 부위들은 같은 번호를 쓴다.
     o.oid = max(((gDraw.instanceByteOffset / INSTANCE_STRIDE + iid) * 2654435761u) >> 18, 1u);
     // 무늬 어긋남: 개체 위치로 만든 값. 뼈대 캐릭터는 0 — 걸어 다녀도 무늬가 몸에서 흐르지 않게.
@@ -89,12 +91,20 @@ VSOut VSMesh(uint vid : SV_VertexID, uint iid : SV_InstanceID)
 //   - 두 색이 부드러운 3단 얼룩으로 섞인다 (예전에는 0.46 / 0.58에서 딱 끊었다).
 //   - 셋째 색이 드문드문 큰 얼룩으로 얹힌다 (돌의 이끼빛, 나무의 바랜 빛).
 //   경계 폭은 재질 값이되 화면에서 1픽셀보다 좁아지지 않게 한다.
-float3 BaseColor(GpuMaterial m, float3 lp, float3 ioff, float3 vcol)
+//   - 결(grain): 정점에 결 방향이 있으면 얼룩을 그 방향으로 길쭉하게 한다 (세운 기둥도 눕힌 널도 제 길이 방향으로 결이 난다).
+//     결 방향이 없는 조각은 재질의 noiseStretch(물체 축 기준)를 쓴다.
+float3 BaseColor(GpuMaterial m, float3 lp, float3 flow, float3 ioff, float3 vcol)
 {
     float3 c = m.baseColor;
     if (m.texMode != TEX_FLAT)
     {
-        float3 q = (lp * m.noiseStretch + ioff) * m.noiseScale;
+        float3 q = lp * m.noiseStretch;
+        if (m.grain > 1.0 && dot(flow, flow) > 0.25)
+        {
+            const float3 f = normalize(flow);
+            q = lp - f * (dot(lp, f) * (1.0 - 1.0 / m.grain));
+        }
+        q = (q + ioff) * m.noiseScale;
         if (m.texMode == TEX_NOISE3)
         {
             q += m.warp * (float3(GradNoise3(q * 0.7 + 3.1), GradNoise3(q * 0.7 + 19.7), GradNoise3(q * 0.7 + 41.3)) - 0.5) * 2.0;
@@ -171,25 +181,26 @@ float LocalBrush(GpuMaterial m, float3 lp)
     return (BrushField(lp * m.brushScale) * 0.5 + 0.5) * 0.9;
 }
 
-// 붓 면 (아케인풍 칠): 물체 좌표에 깔린 붓 자국 칸. 세로로 조금 길쭉하다 (벽·기둥을 위아래로 칠한 붓질).
+// 붓 면 (아케인풍 칠): 물체 좌표에 깔린 붓 자국 칸. 형태를 따라 길쭉하다 (Common.hlsli StrokeAxis).
 // 재질에 붓 면이 없거나(식물·물) 꺼져 있으면 stroke = 0이고 alpha는 이전과 같은 붓결 값이다.
 // center = 그 칸 중심의 물체 좌표. 기본색을 칸 중심에서 한 번만 읽으면 칸 전체가 한 가지 색이 된다 (한 번의 붓질 = 한 색).
 static const float kStrokeLong = 2.4;   // 붓 자국의 길이 ÷ 폭
-void MeshStroke(GpuMaterial m, float3 lp, float3 ln, float3 ioff, out float stroke, out float alpha, out float3 center)
+void MeshStroke(GpuMaterial m, float3 lp, float3 ln, float3 flow, float3 ioff, out float stroke, out float alpha, out float3 center)
 {
     stroke = 0;
     alpha = LocalBrush(m, lp);
     center = lp;
     if (m.strokeScale > 0 && gFrame.strokeStrength > 0)
     {
-        const float3 n = normalize(ln);
-        const float4 q = StrokeSquash(lp, n, kStrokeLong);
+        float3 u;
+        float s;
+        StrokeAxis(normalize(ln), flow, kStrokeLong, u, s);
         float h, e;
         float3 c;
-        StrokeCell((q.xyz + ioff) * m.strokeScale, h, e, c);
+        StrokeCell((StrokeSquash(lp, u, s) + ioff) * m.strokeScale, h, e, c);
         stroke = max(h, 1.0 / 255.0);
         alpha = e * 0.9;
-        center = StrokeUnsquash(c / m.strokeScale - ioff, n, q.w);
+        center = StrokeUnsquash(c / m.strokeScale - ioff, u, s);
     }
 }
 
@@ -201,7 +212,7 @@ GBufferOut PSMesh(VSOut i, bool front : SV_IsFrontFace)
     ClipToCube(i.wp);
     GpuMaterial m = LoadMaterial(gDraw.materialId);
     const float3 tex = AlbedoTexture(m, i.uv, ddx(i.uv), ddy(i.uv));
-    float3 base = BaseColor(m, i.lp, i.ioff, i.col) * tex;
+    float3 base = BaseColor(m, i.lp, i.flow, i.ioff, i.col) * tex;
     if (m.flags & MATERIAL_THIN)
         base = PlantDetail(m, base, i.uv, i.ioff);
     float3 N = normalize(i.nrm);
@@ -216,9 +227,9 @@ GBufferOut PSMesh(VSOut i, bool front : SV_IsFrontFace)
     N = normalize(N * (1.0 - m.normalUpBlend) + kUp * m.normalUpBlend);
     float stroke, alpha;
     float3 center;
-    MeshStroke(m, i.lp, front ? i.ln : -i.ln, i.ioff, stroke, alpha, center);
+    MeshStroke(m, i.lp, front ? i.ln : -i.ln, i.flow, i.ioff, stroke, alpha, center);
     if (stroke > 0)
-        base = BaseColor(m, center, i.ioff, i.col) * tex;
+        base = BaseColor(m, center, i.flow, i.ioff, i.col) * tex;
     return MakeGBuffer(base, N, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
 }
 
@@ -231,14 +242,14 @@ GBufferOut PSMeshSolid(VSOut i, bool front : SV_IsFrontFace)
     const float3 tex = AlbedoTexture(m, i.uv, ddx(i.uv), ddy(i.uv));
     if (front)
     {
-        float3 base = BaseColor(m, i.lp, i.ioff, i.col) * tex;
+        float3 base = BaseColor(m, i.lp, i.flow, i.ioff, i.col) * tex;
         if (m.flags & MATERIAL_EMISSIVE)
             return MakeGBuffer(base * m.emissive, i.nrm, gDraw.materialId, PIXEL_UNLIT, i.oid);
         float stroke, alpha;
         float3 center;
-        MeshStroke(m, i.lp, i.ln, i.ioff, stroke, alpha, center);
+        MeshStroke(m, i.lp, i.ln, i.flow, i.ioff, stroke, alpha, center);
         if (stroke > 0)
-            base = BaseColor(m, center, i.ioff, i.col) * tex;
+            base = BaseColor(m, center, i.flow, i.ioff, i.col) * tex;
         return MakeGBuffer(base, i.nrm, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
     }
     return MakeGBuffer(m.sectionColor, CubeEntryNormal(i.wp), gDraw.materialId, PIXEL_SECTION, i.oid);

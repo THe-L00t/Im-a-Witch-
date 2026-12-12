@@ -141,12 +141,13 @@ struct DrawConstants
     uint pad1;
 };
 
-struct GpuVertex                // 36바이트
+struct GpuVertex                // 40바이트
 {
     float3 position;
     float3 normal;
     float2 uv;
     uint   color;               // RGBA8 선형. A = 예약(바람 가중치)
+    uint   flow;                // 붓·결 방향 (물체 좌표의 단위 벡터, 10비트씩 + 비트 30 = 있음). 0 = 없음 → 면 위에서 위쪽
 };
 
 struct GpuMaterial              // 셰이딩목업 lib4.py toon()의 인자 + 회화풍 툰 값
@@ -168,7 +169,8 @@ struct GpuMaterial              // 셰이딩목업 lib4.py toon()의 인자 + �
     float  warp;         float veinStrength;   // 불규칙 색면의 윤곽을 뒤트는 세기 / 잎맥 세기 (식물, 0 = 없음)
     float  veinCount;    float variation;      // 측맥 수 (0 = 주맥만) / 개체별 색 변이 세기 (식물)
     float  strokeScale;  float strokeAmount;   // 붓 면: 1m에 붓 자국 칸이 몇 개인가 (0 = 없음 — 식물·물) / 칸마다 색과 법선을 흔드는 세기
-    uint   albedoTexture; float materialPad0;  // 기본색 텍스처: 바인드리스 번호 + 1 (0 = 없음). 색 = 기본색 × 정점색 × 텍스처 (Renderer::AddTexture가 내주는 값)
+    uint   albedoTexture; float grain;         // 기본색 텍스처: 바인드리스 번호 + 1 (0 = 없음). 색 = 기본색 × 정점색 × 텍스처 (Renderer::AddTexture가 내주는 값)
+                                               // grain: 재질 얼룩을 정점의 결 방향(flow)으로 몇 배 늘이는가 (나무결. 0·1 = 늘이지 않음)
     float2 materialPad1;
 };
 

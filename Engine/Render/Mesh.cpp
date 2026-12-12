@@ -14,6 +14,25 @@ namespace witch
         return q(c.x) | (q(c.y) << 8) | (q(c.z) << 16) | (q(a) << 24);
     }
 
+    uint32_t PackFlow(const XMFLOAT3& d)
+    {
+        const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (len < 1e-6f)
+            return 0;
+        auto q = [len](float v) { return static_cast<uint32_t>(std::clamp(v / len * 0.5f + 0.5f, 0.0f, 1.0f) * 1023.0f + 0.5f); };
+        return q(d.x) | (q(d.y) << 10) | (q(d.z) << 20) | (1u << 30);
+    }
+
+    XMFLOAT3 UnpackFlow(uint32_t f)
+    {
+        if ((f >> 30) == 0)
+            return { 0, 0, 0 };
+        auto u = [](uint32_t v) { return float(v & 1023u) / 1023.0f * 2.0f - 1.0f; };
+        XMFLOAT3 r;
+        XMStoreFloat3(&r, XMVector3Normalize(XMVectorSet(u(f), u(f >> 10), u(f >> 20), 0)));
+        return r;
+    }
+
     XMFLOAT3 SrgbToLinear(uint32_t hex)
     {
         auto ch = [](uint32_t v) {
@@ -70,7 +89,21 @@ namespace witch
             XMVECTOR n = XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&v.normal), m));
             XMStoreFloat3(&v.position, p);
             XMStoreFloat3(&v.normal, n);
+            if (v.flow)
+            {
+                const XMFLOAT3 f = UnpackFlow(v.flow);
+                XMFLOAT3 r;
+                XMStoreFloat3(&r, XMVector3TransformNormal(XMLoadFloat3(&f), m));
+                v.flow = PackFlow(r);
+            }
         }
+    }
+
+    void MeshData::SetFlow(const XMFLOAT3& direction)
+    {
+        const uint32_t packed = PackFlow(direction);
+        for (auto& v : vertices)
+            v.flow = packed;
     }
 
     void MeshData::ComputeBounds(XMFLOAT3& center, float& radius) const
@@ -93,13 +126,14 @@ namespace witch
 
     // ────────────────────────────────────────────────────────────── MeshBuilder
 
-    uint32_t MeshBuilder::AddVertex(const XMFLOAT3& p, const XMFLOAT3& n, const XMFLOAT2& uv, uint32_t color)
+    uint32_t MeshBuilder::AddVertex(const XMFLOAT3& p, const XMFLOAT3& n, const XMFLOAT2& uv, uint32_t color, uint32_t flow)
     {
         gpu::GpuVertex v{};
         v.position = p;
         v.normal = n;
         v.uv = uv;
         v.color = color;
+        v.flow = flow;
         m_data.vertices.push_back(v);
         return static_cast<uint32_t>(m_data.vertices.size() - 1);
     }
@@ -145,7 +179,14 @@ namespace witch
             b.AddTriangle(idx[0], idx[1], idx[2], f.n);
             b.AddTriangle(idx[0], idx[2], idx[3], f.n);
         }
-        return b.Take();
+        // 길쭉한 상자(널·보·기둥): 긴 변 방향으로 붓 자국과 나무결이 난다
+        MeshData m = b.Take();
+        const float e[3] = { he.x, he.y, he.z };
+        int longest = e[0] >= e[1] ? (e[0] >= e[2] ? 0 : 2) : (e[1] >= e[2] ? 1 : 2);
+        const float second = std::max(e[(longest + 1) % 3], e[(longest + 2) % 3]);
+        if (e[longest] >= 2.5f * second)
+            m.SetFlow({ longest == 0 ? 1.0f : 0.0f, longest == 1 ? 1.0f : 0.0f, longest == 2 ? 1.0f : 0.0f });
+        return m;
     }
 
     MeshData Shapes::Frustum(float r0, float r1, float height, int segments, uint32_t color)
@@ -258,6 +299,12 @@ namespace witch
         XMMATRIX w(XMVectorSetW(x, 0), XMVectorSetW(y, 0), XMVectorSetW(z, 0), XMVectorSetW(a, 1));
         if (XMVectorGetX(XMMatrixDeterminant(w)) < 0) w.r[2] = -w.r[2];
         m.Transform(w);
+        if (len >= 2.5f * 2.0f * std::max(r0, r1))   // 길쭉한 팔다리·막대: 축 방향으로 칠한다
+        {
+            XMFLOAT3 axis;
+            XMStoreFloat3(&axis, y);
+            m.SetFlow(axis);
+        }
         return m;
     }
 
