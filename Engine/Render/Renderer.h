@@ -16,6 +16,8 @@
 #include "InstanceGrid.h"
 #include "Diorama.h"
 #include "Heightfield.h"
+#include "RayTracing.h"
+#include "LightShafts.h"
 
 namespace witch
 {
@@ -84,7 +86,13 @@ namespace witch
         // Device::BeginFrame이 연 명령 목록에 한 프레임을 기록한다 (백버퍼까지).
         void Render(ID3D12GraphicsCommandList* cl, const SceneView& view);
         const RenderStats& Stats() const { return m_stats; }
-        uint32_t debugView = 0;   // 0 보통, 1 AO, 2 AO 띠
+        uint32_t debugView = 0;   // 0 보통, 1 AO, 2 AO 띠, 3 그림자
+        uint32_t aoRays = 16;     // 픽셀당 AO 레이 (레이 트레이싱일 때)
+        bool     useRayTracing = true;   // 지원되면 레이 트레이싱 가시성 (false = 그림자 맵 + 화면공간 AO)
+        float    beamStrength = 1.0f;    // 숲 빛 기둥 세기 (게임이 숲 연출에 따라 정함, 0 = 끔)
+        size_t   BeamCount() const { return m_shafts.BeamCount(); }
+        float    CanopyClosure() const { return m_shafts.CanopyClosure(); }
+        bool     RayTracingActive() const { return m_rt; }
 
     private:
         struct DrawBatch
@@ -119,7 +127,8 @@ namespace witch
         ComPtr<ID3D12RootSignature> m_rootSignature;
         ComPtr<ID3D12PipelineState> m_psoMesh, m_psoMeshSolid, m_psoOutline, m_psoShadow,
                                     m_psoTerrain, m_psoTerrainShadow, m_psoSection, m_psoWater,
-                                    m_psoAO, m_psoComposite, m_psoBright, m_psoBlur, m_psoFinal;
+                                    m_psoVisRT, m_psoVisRaster, m_psoDenoise, m_psoResolve, m_psoGapMap, m_psoBeam,
+                                    m_psoComposite, m_psoBright, m_psoBlur, m_psoFinal;
 
         MeshPool                       m_meshPool;
         std::vector<MeshHandle>        m_meshes;
@@ -129,9 +138,15 @@ namespace witch
         static constexpr uint32_t      kMaxMaterials = 4096;
 
         // 렌더 타깃
-        Target m_hdr, m_deep, m_ao, m_display, m_bloomA, m_bloomB;
+        Target m_gAlbedo, m_gNormal, m_gMaterial;     // G버퍼
+        Target m_visA, m_visB;                       // 가시성 (그림자, AO) — 잡음 제거 주고받기
+        Target m_hdr, m_display, m_bloomA, m_bloomB;
+        Target m_gapMap;                             // 틈 지도 128×128 (빛 기둥 자리 찾기)
+        LightShafts m_shafts;
+        uint64_t m_frame = 0;
+        float    m_lastTime = -1.0f;
         ComPtr<ID3D12Resource> m_depth, m_shadow;
-        D3D12_CPU_DESCRIPTOR_HANDLE m_depthDsv{}, m_shadowDsv{};
+        D3D12_CPU_DESCRIPTOR_HANDLE m_depthDsv{}, m_depthDsvReadOnly{}, m_shadowDsv{};
         uint32_t m_depthSrv = 0xFFFFFFFF, m_shadowSrv = 0xFFFFFFFF;
         uint32_t m_width = 0, m_height = 0;
 
@@ -142,9 +157,17 @@ namespace witch
         MeshHandle m_terrainGrid{}, m_sectionStrip{};
         uint32_t   m_terrainGridSize = 0, m_sectionPoints = 0;
 
+        // 레이 트레이싱
+        bool            m_rt = false;
+        RayTracingScene m_rtScene;
+        uint32_t        m_matGround = 0, m_matSection = 0, m_matWater = 0;   // 내장 재질
+
         // 프레임 데이터
         std::vector<const Instance*> m_visible;
         std::vector<DrawBatch>       m_batches;
+        // 큐브 밖 그림자 투사체: 그리지는 않지만 그림자는 드리우는 큰 물체 (큐브 둘레 12m, 크기 0.8m 이상)
+        std::vector<const Instance*> m_casters, m_gatherTemp, m_rtInstances;
+        std::vector<DrawBatch>       m_casterBatches;
         RenderStats                  m_stats;
     };
 }

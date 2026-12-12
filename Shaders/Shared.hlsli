@@ -29,11 +29,16 @@ namespace witch::gpu
 #define TEX_NOISE3   1          // 셰이딩 규칙 7: 노이즈를 3단 색면(CONSTANT)으로
 #define TEX_NOISE    2          // 노이즈 부드러운 섞임 (물)
 
+// G버퍼 픽셀 종류 (gMaterial 상위 16비트)
+#define PIXEL_LIT      0        // 툰 명암
+#define PIXEL_SECTION  1        // 큐브에 잘린 고체 단면 (위치 = 시선이 큐브에 들어온 점)
+#define PIXEL_UNLIT    2        // 외곽선·발광: 기본색 그대로
+
 // 그리기 플래그 (DrawConstants.flags, 재질 플래그와 함께 씀)
 #define DRAW_SKINNED      0x100 // 뼈대 변형 (bonesByteOffset에 3x4 행렬들)
 
 // 그림자 맵 크기
-#define SHADOW_MAP_SIZE 2048
+#define SHADOW_MAP_SIZE 4096
 
 struct FrameConstants
 {
@@ -71,19 +76,34 @@ struct FrameConstants
 
     float2 viewportSize;
     uint  sectionPointCount;    // 단면 벽 한 변의 점 수
-    uint  hdrIndex;             // 본 패스 색
+    uint  hdrIndex;             // 툰 결정 결과 (선형 HDR, 알파 0 = 하늘)
 
-    uint  deepIndex;            // 본 패스 깊은 그늘색 (AO 띠용) rgb + AO 세기 a
+    uint  gAlbedoIndex;         // G버퍼: 기본색 (질감·정점색·뒷면색까지 반영)
+    uint  gNormalIndex;         // G버퍼: 조명 법선 (위로 섞기·뒷면 뒤집기 반영)
+    uint  gMaterialIndex;       // G버퍼: (재질 번호 + 1) | 종류 << 16 (0 = 하늘)
     uint  depthIndex;           // 깊이
-    uint  aoIndex;              // AO
+
+    uint  visIndex;             // 가시성 (r = 그림자 1 트임, g = AO 1 트임) — 잡음 제거 후
     uint  displayIndex;         // 합성 결과 (표시 공간)
-
     uint  bloomIndex;           // 블룸 (1/4 해상도)
-    float bloomSigma;           // 1/4 해상도 픽셀 단위
-    float2 bloomTexel;          // 1 / 블룸 해상도
+    uint  tlasIndex;            // 레이 트레이싱 장면 (RaytracingAccelerationStructure)
 
-    uint  debugView;            // 0 = 보통, 1 = AO, 2 = AO 띠
-    uint  pad0, pad1, pad2;
+    float2 bloomTexel;          // 1 / 블룸 해상도
+    float bloomSigma;           // 1/4 해상도 픽셀 단위
+    uint  debugView;            // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 5 그림자 끈 최종 (확인용)
+
+    uint  groundMaterial;       // 지형·단면 벽·물 재질 번호 (렌더러 내장)
+    uint  sectionMaterial;
+    uint  waterMaterial;
+    uint  aoRays;               // 픽셀당 AO 레이 수
+
+    uint  rayTracing;           // 1 = 레이 트레이싱 가시성, 0 = 그림자 맵 + 화면공간 AO
+    float beamStrength;         // 빛 기둥 세기 (숲 연출, 0 = 없음)
+    uint  padA, padB;
+
+    float2 gapOrigin;           // 틈 지도: 수관 아래 평면의 세계 xz 시작 (텍셀 격자에 고정)
+    float gapSize;              // 한 변 길이(m)
+    float gapPlaneY;            // 평면 높이 (큐브 지면 + 1.3m, 수관 아래)
 };
 
 struct DrawConstants
@@ -115,8 +135,11 @@ struct GpuMaterial              // 셰이딩목업 lib4.py toon()의 인자를 �
     float3 noiseStretch; uint  texMode;        // 물체 좌표 늘림 (나무판 결 1,1,8 등)
     float3 backColor;    float backMix;        // 얇은 것 뒷면 색과 섞는 비율 (잎 #B9C78E 0.45)
     float  aoStrength;   float specThreshold;  // AO 띠 세기 / 끊긴 하이라이트 (0 = 없음)
-    float  emissive;     float pad;
+    float  emissive;     float aoDistance;     // AO 거리(m): 목업 AO 노드 Distance (풀 0.22, 땅 0.3, 잎 0.7, 기본 0.9)
 };
+
+// 빛 기둥 정점 (프레임 업로드 영역): 위치 + 세기
+#define BEAM_VERTEX_STRIDE 16
 
 // 인스턴스 = 3x4 월드 행렬 3행 (48바이트). world = float3(dot(r0,p), dot(r1,p), dot(r2,p)), p = (local, 1)
 #define INSTANCE_STRIDE 48

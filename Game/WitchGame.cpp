@@ -27,6 +27,7 @@ namespace witch
             m.outlineColor = SrgbToLinear(outlineHex);
             m.noiseStretch = { 1, 1, 1 };
             m.noiseScale = 1.0f;
+            m.aoDistance = 0.9f;
             return m;
         }
     }
@@ -77,6 +78,9 @@ namespace witch
         m_camera.distance = float(CommandLine::GetNumber(L"--distance", m_camera.distance));
         m_camera.fovYDeg = float(CommandLine::GetNumber(L"--fov", m_camera.fovYDeg));
         m_renderer.debugView = uint32_t(CommandLine::GetNumber(L"--debug-view", 0));
+        m_renderer.aoRays = uint32_t(CommandLine::GetNumber(L"--ao-rays", m_renderer.aoRays));
+        m_renderer.useRayTracing = !CommandLine::Has(L"--no-rt");
+        m_beamOverride = float(CommandLine::GetNumber(L"--beams", -1.0));   // 빛 기둥 세기 고정 (시험용, -1 = 숲 연출대로)   // 대체 경로(그림자 맵 + 화면공간 AO) 확인용
         m_camera.targetHeight = float(CommandLine::GetNumber(L"--target-height", m_camera.targetHeight));
         if (CommandLine::Has(L"--yaw-deg")) m_camera.SetYawDegrees(float(CommandLine::GetNumber(L"--yaw-deg", 0)));
         m_playerPos = { m_world.witchStart.x, 0, m_world.witchStart.y };
@@ -115,6 +119,7 @@ namespace witch
     {
         Input& in = GetInput();
         if (in.WasPressed(VK_ESCAPE)) RequestQuit();
+        if (++m_frameCount > 60) m_frameTimeSum += dt;
 
         // 카메라: Q/E 45° 회전(8방향), 휠 확대, R/F 기울기 (30~45°)
         if (in.WasPressed('Q')) m_camera.RotateStep(-1);
@@ -168,6 +173,19 @@ namespace witch
         m_cube.Follow(focus, dt);
         m_camera.Update(m_cube, dt);
 
+        // 숲 연출: 큐브 중심의 숲 밀도(지면 지도 알파)를 1.5초에 걸쳐 따라감
+        {
+            const Heightfield& hf = m_world.heightfield;
+            const int i = std::clamp(int(std::lround((focus.x - hf.Origin().x) / hf.CellSize())), 0, int(hf.Width()) - 1);
+            const int j = std::clamp(int(std::lround((focus.z - hf.Origin().y) / hf.CellSize())), 0, int(hf.Height()) - 1);
+            // 숲 연출 = 나무가 많은 곳(밀도 지도) × 실제로 수관이 닫혀 어두운 곳(잰 그늘 비율 50%→80%)
+            const float closure = m_renderer.CanopyClosure();
+            const float closed = std::clamp((closure - 0.4f) / 0.25f, 0.0f, 1.0f);
+            const float forest = float(m_world.groundColor[size_t(j) * hf.Width() + i] >> 24) / 255.0f * closed;
+            m_forestMood += (forest - m_forestMood) * (1.0f - std::exp(-dt * 5.0f));   // 약 0.6초에 확 바뀜
+            if (m_firstUpdate) { m_forestMood = forest; m_firstUpdate = false; }
+        }
+
         // 뼈 행렬 → 렌더러
         m_animator.SkinMatrices(m_boneRows);
         m_skinned.clear();
@@ -190,6 +208,18 @@ namespace witch
         view.world = &m_world.grid;
         view.skinned = &m_skinned;
         view.lighting = m_clock.ComputeLighting();
+        // 숲 안 (애니메이션 연출): 그늘은 확 어둡고 차갑게, 햇빛 조각은 밝고 따뜻하게 → 그림자 형태가 또렷.
+        // 밝기는 현실이 아니라 연출 값.
+        const float f = m_forestMood;
+        Lighting& L = view.lighting;
+        auto mix = [f](float a, float b) { return a + (b - a) * f; };
+        L.shadeColor = { L.shadeColor.x * mix(1.0f, 0.26f), L.shadeColor.y * mix(1.0f, 0.32f), L.shadeColor.z * mix(1.0f, 0.50f) };
+        L.litColor = { L.litColor.x * mix(1.0f, 1.40f), L.litColor.y * mix(1.0f, 1.25f), L.litColor.z * mix(1.0f, 0.90f) };
+        L.ambient *= mix(1.0f, 0.5f);
+        L.skyTop = { L.skyTop.x * mix(1.0f, 0.75f), L.skyTop.y * mix(1.0f, 0.78f), L.skyTop.z * mix(1.0f, 0.85f) };
+        L.skyMid = { L.skyMid.x * mix(1.0f, 0.75f), L.skyMid.y * mix(1.0f, 0.78f), L.skyMid.z * mix(1.0f, 0.85f) };
+        L.skyBottom = { L.skyBottom.x * mix(1.0f, 0.75f), L.skyBottom.y * mix(1.0f, 0.78f), L.skyBottom.z * mix(1.0f, 0.85f) };
+        m_renderer.beamStrength = m_beamOverride >= 0 ? m_beamOverride : f;
         view.time = float(GetTimer().Total());
         m_renderer.Render(cl, view);
     }
@@ -204,6 +234,11 @@ namespace witch
         const RenderStats& s = m_renderer.Stats();
         LogLine(L"[witch] 마지막 프레임: 보이는 인스턴스 %u, 그리기 %u, 삼각형 %llu, 게임 시각 %d일차 %.2f시",
                 s.visibleInstances, s.drawCalls, static_cast<unsigned long long>(s.triangles), m_clock.Day() + 1, m_clock.Hour());
+        if (m_frameCount > 61)
+            LogLine(L"[witch] 평균 프레임 시간 %.2f ms (%.0f fps, %u프레임)", m_frameTimeSum / (m_frameCount - 60) * 1000.0,
+                    (m_frameCount - 60) / m_frameTimeSum, m_frameCount - 60);
+        LogLine(L"[witch] 수관 그늘 비율 %.0f%%, 빛 기둥 %zu개, 숲 연출 %.2f",
+                m_renderer.CanopyClosure() * 100.0f, m_renderer.BeamCount(), m_forestMood);
         m_renderer.Shutdown();
     }
 

@@ -1,0 +1,70 @@
+// RayTracing.h — 그림자·AO 계산용 레이 트레이싱 장면 (DXR 1.1 인라인 RayQuery).
+//
+//  - 메시마다 BLAS 하나 (등록 뒤 첫 프레임에 빌드, 이후 그대로). 모두 불투명 — 빌보드·알파 컷아웃이 없는 게임이라 가능.
+//  - 매 프레임: 큐브와 겹치는 인스턴스(수천 개)로 TLAS를 새로 빌드. 큐브 밖 것은 넣지 않는다.
+//  - 지형: 큐브 격자 부분만 CPU로 정점을 만들어 매 프레임 BLAS (래스터 지형과 같은 삼각형).
+//  - 뼈대 캐릭터: CPU에서 같은 식으로 스키닝해 매 프레임 BLAS.
+#pragma once
+
+#include "../Core/Common.h"
+#include "Mesh.h"
+#include "InstanceGrid.h"
+#include "Heightfield.h"
+
+namespace witch
+{
+    namespace rhi { class Device; }
+    struct SkinnedDraw;
+
+    class RayTracingScene
+    {
+    public:
+        struct TerrainInput
+        {
+            const Heightfield* heightfield = nullptr;
+            DirectX::XMFLOAT2  gridOrigin{ 0, 0 };
+            uint32_t           gridSize = 0;    // 한 변 정점 수
+            MeshHandle         gridIndices{};   // 메시 풀의 격자 인덱스
+        };
+
+        void Initialize(rhi::Device& device, const MeshPool& pool, uint32_t maxInstances = 65536);
+        void OnMeshAdded(uint32_t meshId, const MeshHandle& handle, const MeshData& data);
+
+        // 명령 목록에 BLAS(새 메시·지형·캐릭터)와 TLAS 빌드를 기록한다. 끝에 UAV 장벽 포함.
+        void Build(ID3D12GraphicsCommandList4* cl, const std::vector<MeshHandle>& meshes,
+                   const std::vector<const Instance*>& instances, const std::vector<SkinnedDraw>* skinned,
+                   const TerrainInput& terrain);
+
+        uint32_t TlasSrv() const { return m_tlasSrv; }
+        uint32_t LastInstanceCount() const { return m_lastInstances; }
+
+    private:
+        struct Dynamic   // 매 프레임 다시 빌드하는 BLAS
+        {
+            ComPtr<ID3D12Resource> result, scratch;
+            UINT64 resultSize = 0, scratchSize = 0;
+        };
+        struct CpuSkin
+        {
+            std::vector<DirectX::XMFLOAT3> positions;
+            std::vector<DirectX::XMUINT2>  skin;
+        };
+
+        D3D12_RAYTRACING_GEOMETRY_DESC PoolGeometry(const MeshHandle& h) const;
+        void BuildDynamic(ID3D12GraphicsCommandList4* cl, Dynamic& d, const std::vector<D3D12_RAYTRACING_GEOMETRY_DESC>& geoms);
+
+        rhi::Device*      m_device = nullptr;
+        const MeshPool*   m_pool = nullptr;
+        std::vector<ComPtr<ID3D12Resource>> m_blas;        // 메시 번호별 (빌드 전 = 비어 있음)
+        std::vector<uint32_t>               m_pending;     // 빌드할 메시
+        std::vector<std::unique_ptr<CpuSkin>> m_cpuSkin;   // 메시 번호별 (뼈대 메시만)
+
+        Dynamic                 m_terrain;
+        std::vector<Dynamic>    m_skinned;
+
+        ComPtr<ID3D12Resource>  m_tlas, m_tlasScratch;
+        uint32_t                m_tlasSrv = 0xFFFFFFFF;
+        uint32_t                m_maxInstances = 0;
+        uint32_t                m_lastInstances = 0;
+    };
+}

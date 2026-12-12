@@ -214,17 +214,7 @@ namespace witch::StandIn
                     w.push_back(s < 0.72f ? W : W * std::max(0.0f, (1 - s) / 0.28f));   // 끝 28%에서만 좁아짐
                     cols.push_back(s < 0.18f ? Mix(cb, cm, s / 0.18f) : Mix(cm, ct, (s - 0.18f) / 0.82f));   // 밑(창백) → 중간 → 끝 (grass.py)
                 }
-                // 포기 속 깊이(잎마다): 안쪽·아래 잎일수록 다른 잎 그늘 속 → 정점색 알파 = 트임 정도
-                // (셰이더: 낮으면 그림자, 더 낮으면 AO 띠). 그림자 맵(약 1cm)이 못 잡는 가는 잎끼리의 그림자 대신.
-                const size_t first = b.Data().vertices.size();
                 AddRibbon(b, pts, nrm, w, cols, 0.5f);
-                const float depth = std::pow(r.Unit(), 1.3f) * (0.3f + 0.35f * (1 - age));
-                for (size_t vi = first; vi < b.Data().vertices.size(); ++vi)
-                {
-                    gpu::GpuVertex& v = b.Data().vertices[vi];
-                    const float ao = std::clamp(0.2f + 1.0f * v.position.y / std::max(height, 0.01f) - depth, 0.0f, 1.0f);
-                    v.color = (v.color & 0x00FFFFFFu) | (uint32_t(ao * 255.0f + 0.5f) << 24);
-                }
             }
         }
         return b.Take();
@@ -519,7 +509,7 @@ namespace witch::StandIn
         {
             const XMVECTOR a = XMLoadFloat3(&segs[i].a), bb = XMLoadFloat3(&segs[i].b);
             const float segLen = XMVectorGetX(XMVector3Length(bb - a));
-            const int sprays = std::max(3, int(segLen * 9.0f));
+            const int sprays = std::max(3, int(segLen * 9.0f * p.leafDensity));
             for (int k = 0; k < sprays; ++k)
             {
                 const XMVECTOR base = a + (bb - a) * r.Range(0.25f, 1.0f);

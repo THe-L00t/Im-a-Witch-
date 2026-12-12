@@ -324,7 +324,7 @@ namespace witch
                                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         m_device->UploadBuffer(m_indexBuffer.Get(), UINT64(h.indexOffset) * sizeof(uint32_t),
                                data.indices.data(), UINT64(h.indexCount) * sizeof(uint32_t),
-                               D3D12_RESOURCE_STATE_INDEX_BUFFER);
+                               D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);   // 레이 트레이싱 BLAS 입력도 됨
         if (!data.skin.empty())
         {
             if (data.skin.size() != data.vertices.size())
@@ -347,7 +347,7 @@ namespace witch
         h.indexCount = static_cast<uint32_t>(indices.size());
         m_device->UploadBuffer(m_indexBuffer.Get(), UINT64(h.indexOffset) * sizeof(uint32_t),
                                indices.data(), UINT64(h.indexCount) * sizeof(uint32_t),
-                               D3D12_RESOURCE_STATE_INDEX_BUFFER);
+                               D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);   // 레이 트레이싱 BLAS 입력도 됨
         m_indexCount += h.indexCount;
         return h;
     }

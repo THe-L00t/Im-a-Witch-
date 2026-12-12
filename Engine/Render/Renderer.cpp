@@ -15,7 +15,8 @@ namespace witch
     {
         constexpr DXGI_FORMAT kHdrFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
         constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;
-        constexpr DXGI_FORMAT kAoFormat = DXGI_FORMAT_R8_UNORM;
+        constexpr uint32_t kGapMapSize = LightShafts::kGridSize;
+        constexpr DXGI_FORMAT kVisFormat = DXGI_FORMAT_R16G16_FLOAT;   // 그림자, AO
 
         std::vector<uint8_t> ReadFileBytes(const std::wstring& path)
         {
@@ -39,8 +40,29 @@ namespace witch
         m_materialBuffer = device.CreateBuffer(UINT64(kMaxMaterials) * sizeof(gpu::GpuMaterial));
         m_materialSrv = device.CreateStructuredSrv(m_materialBuffer.Get(), kMaxMaterials, sizeof(gpu::GpuMaterial));
 
+        m_rt = device.RayTracingSupported();
+        // 지형·단면 벽·물 내장 재질 (scene_s1.py: ground tint, ao 0.3 / aostr 0.4, water spec)
+        {
+            gpu::GpuMaterial g{};
+            g.baseColor = g.baseColor2 = g.sectionColor = { 1, 1, 1 };
+            g.shadowTint = { 0.60f, 0.64f, 0.86f };
+            g.noiseStretch = { 1, 1, 1 };
+            g.aoStrength = 0.4f;
+            g.aoDistance = 0.3f;
+            m_matGround = AddMaterial(g);
+            m_matSection = AddMaterial(g);
+            gpu::GpuMaterial w = g;
+            w.shadowTint = { 0.62f, 0.70f, 0.90f };
+            w.aoStrength = 0.0f;
+            w.aoDistance = 0.0f;
+            w.specThreshold = 0.9985f;    // 끊긴 점 하이라이트
+            m_matWater = AddMaterial(w);
+        }
         CreateRootSignature();
         CreatePipelines(shaderDir);
+        if (m_rt)
+            m_rtScene.Initialize(device, m_meshPool);
+        m_shafts.Initialize(device);
         m_width = device.Width();
         m_height = device.Height();
         CreateTargets();
@@ -111,10 +133,11 @@ namespace witch
             const wchar_t* vs;
             const wchar_t* ps;          // nullptr = 깊이만
             D3D12_CULL_MODE cull = D3D12_CULL_MODE_NONE;
-            DXGI_FORMAT rtv = kHdrFormat;
-            UINT rtvCount = 2;          // 본 패스: 색 + 깊은 그늘색
+            DXGI_FORMAT rtv[3] = { kHdrFormat, kHdrFormat, DXGI_FORMAT_R32_UINT };   // 본 패스 = G버퍼
+            UINT rtvCount = 3;
             DXGI_FORMAT dsv = kDepthFormat;
             bool depthTest = true, depthWrite = true;
+            bool additive = false;
             int depthBias = 0;
             float slopeBias = 0.0f;
         };
@@ -132,8 +155,9 @@ namespace witch
 
             for (auto& rt : p.BlendState.RenderTarget)
             {
+                rt.BlendEnable = d.additive ? TRUE : FALSE;
                 rt.SrcBlend = rt.SrcBlendAlpha = D3D12_BLEND_ONE;
-                rt.DestBlend = rt.DestBlendAlpha = D3D12_BLEND_ZERO;
+                rt.DestBlend = rt.DestBlendAlpha = d.additive ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
                 rt.BlendOp = rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
                 rt.LogicOp = D3D12_LOGIC_OP_NOOP;
                 rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
@@ -152,8 +176,8 @@ namespace witch
 
             p.SampleMask = UINT_MAX;
             p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            p.NumRenderTargets = d.rtv == DXGI_FORMAT_UNKNOWN ? 0 : d.rtvCount;
-            for (UINT i = 0; i < p.NumRenderTargets; ++i) p.RTVFormats[i] = d.rtv;
+            p.NumRenderTargets = d.rtvCount;
+            for (UINT i = 0; i < p.NumRenderTargets; ++i) p.RTVFormats[i] = d.rtv[i];
             p.DSVFormat = d.dsv;
             p.SampleDesc.Count = 1;
 
@@ -163,7 +187,7 @@ namespace witch
         };
 
         PsoDesc shadow{ L"Mesh_VSShadow", L"Mesh_PSShadow" };
-        shadow.rtv = DXGI_FORMAT_UNKNOWN;
+        shadow.rtvCount = 0;
         shadow.slopeBias = 2.0f;
         shadow.depthBias = 200;
 
@@ -185,13 +209,26 @@ namespace witch
         auto post = [&](const wchar_t* ps, DXGI_FORMAT fmt)
         {
             PsoDesc d{ L"Post_VSFullscreen", ps };
-            d.rtv = fmt;
+            d.rtv[0] = fmt;
             d.rtvCount = 1;
             d.dsv = DXGI_FORMAT_UNKNOWN;
             d.depthTest = d.depthWrite = false;
             return make(d);
         };
-        m_psoAO        = post(L"Post_PSAO", kAoFormat);
+        if (m_rt) m_psoVisRT = post(L"Lighting_PSVisibilityRT", kVisFormat);
+        m_psoVisRaster = post(L"Lighting_PSVisibilityRaster", kVisFormat);
+        m_psoDenoise   = post(L"Lighting_PSDenoise", kVisFormat);
+        m_psoResolve   = post(L"Lighting_PSResolve", kHdrFormat);
+        {
+            PsoDesc beam{ L"Beam_VSBeam", L"Beam_PSBeam" };
+            beam.rtv[0] = kHdrFormat;
+            beam.rtvCount = 1;
+            beam.cull = D3D12_CULL_MODE_BACK;   // 볼록 기둥의 앞면만 → 화면 어디서나 한 번씩 더해짐
+            beam.depthWrite = false;
+            beam.additive = true;
+            m_psoBeam = make(beam);
+        }
+        m_psoGapMap    = post(L"Lighting_PSGapMap", DXGI_FORMAT_R16_FLOAT);
         m_psoComposite = post(L"Post_PSComposite", kHdrFormat);
         m_psoBright    = post(L"Post_PSBright", kHdrFormat);
         m_psoBlur      = post(L"Post_PSBlur", kHdrFormat);
@@ -224,13 +261,17 @@ namespace witch
     void Renderer::CreateTargets()
     {
         rhi::Device& d = *m_device;
+        MakeTarget(m_gAlbedo, kHdrFormat, m_width, m_height);
+        MakeTarget(m_gNormal, kHdrFormat, m_width, m_height);
+        MakeTarget(m_gMaterial, DXGI_FORMAT_R32_UINT, m_width, m_height);
+        MakeTarget(m_visA, kVisFormat, m_width, m_height);
+        MakeTarget(m_visB, kVisFormat, m_width, m_height);
         MakeTarget(m_hdr, kHdrFormat, m_width, m_height);
-        MakeTarget(m_deep, kHdrFormat, m_width, m_height);
-        MakeTarget(m_ao, kAoFormat, m_width, m_height);
         MakeTarget(m_display, kHdrFormat, m_width, m_height);
         const uint32_t bw = std::max(1u, m_width / 4), bh = std::max(1u, m_height / 4);
         MakeTarget(m_bloomA, kHdrFormat, bw, bh);
         MakeTarget(m_bloomB, kHdrFormat, bw, bh);
+        if (!m_gapMap.resource) MakeTarget(m_gapMap, DXGI_FORMAT_R16_FLOAT, kGapMapSize, kGapMapSize);
 
         D3D12_CLEAR_VALUE dc{};
         dc.Format = kDepthFormat;
@@ -242,6 +283,10 @@ namespace witch
         dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
         m_depthDsv = d.AllocateDsv();
         d.Native()->CreateDepthStencilView(m_depth.Get(), &dv, m_depthDsv);
+        D3D12_DEPTH_STENCIL_VIEW_DESC dro = dv;
+        dro.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;   // 빛 기둥: 깊이 비교만 (셰이더도 같은 깊이를 읽음)
+        m_depthDsvReadOnly = d.AllocateDsv();
+        d.Native()->CreateDepthStencilView(m_depth.Get(), &dro, m_depthDsvReadOnly);
         m_depthSrv = d.CreateTextureSrv(m_depth.Get(), DXGI_FORMAT_R32_FLOAT);
 
         if (!m_shadow)
@@ -258,12 +303,13 @@ namespace witch
     {
         if (!m_device)
             return;
-        for (Target* t : { &m_hdr, &m_deep, &m_ao, &m_display, &m_bloomA, &m_bloomB })
+        for (Target* t : { &m_gAlbedo, &m_gNormal, &m_gMaterial, &m_visA, &m_visB, &m_hdr, &m_display, &m_bloomA, &m_bloomB })
             FreeTarget(*t);
         if (m_depth)
         {
             m_device->DeferRelease(std::move(m_depth));
             m_device->FreeDsv(m_depthDsv);
+            m_device->FreeDsv(m_depthDsvReadOnly);
             m_device->FreeDescriptor(m_depthSrv);
         }
         m_depth.Reset();
@@ -284,7 +330,10 @@ namespace witch
     uint32_t Renderer::AddMesh(const MeshData& data)
     {
         m_meshes.push_back(m_meshPool.Add(data));
-        return static_cast<uint32_t>(m_meshes.size() - 1);
+        const uint32_t id = static_cast<uint32_t>(m_meshes.size() - 1);
+        if (m_rt)
+            m_rtScene.OnMeshAdded(id, m_meshes.back(), data);
+        return id;
     }
 
     uint32_t Renderer::AddMaterial(const gpu::GpuMaterial& material)
@@ -366,6 +415,45 @@ namespace witch
                 m_visible.push_back(&in);
         m_stats.visibleInstances = static_cast<uint32_t>(m_visible.size());
 
+        // 큐브 밖이지만 큐브 안에 그림자를 드리울 수 있는 큰 물체 (숲: 해 쪽 이웃 나무들)
+        m_casters.clear();
+        m_casterBatches.clear();
+        if (view.world)
+        {
+            constexpr float kReach = 12.0f, kMinRadius = 0.8f;
+            m_gatherTemp.clear();
+            view.world->Gather({ mn.x - kReach, mn.y - 2.0f, mn.z - kReach }, { mx.x + kReach, mx.y, mx.z + kReach }, m_gatherTemp);
+            for (const Instance* in : m_gatherTemp)
+            {
+                if (in->boundsRadius < kMinRadius) continue;
+                const XMFLOAT3& c = in->boundsCenter;
+                const float dx = std::max({ mn.x - c.x, 0.0f, c.x - mx.x }), dz = std::max({ mn.z - c.z, 0.0f, c.z - mx.z });
+                const float dy = std::max({ mn.y - c.y, 0.0f, c.y - mx.y });
+                if (dx * dx + dy * dy + dz * dz <= in->boundsRadius * in->boundsRadius) continue;   // 이미 큐브 안 목록에 있음
+                m_casters.push_back(in);
+            }
+            if (!m_casters.empty())
+            {
+                std::sort(m_casters.begin(), m_casters.end(), [](const Instance* a, const Instance* b) { return a->mesh != b->mesh ? a->mesh < b->mesh : a->material < b->material; });
+                auto t = m_device->AllocateTransient(UINT64(m_casters.size()) * INSTANCE_STRIDE, 16);
+                for (size_t i = 0; i < m_casters.size(); ++i)
+                {
+                    const Instance* in = m_casters[i];
+                    memcpy(t.cpu + i * INSTANCE_STRIDE, in->rows, INSTANCE_STRIDE);
+                    if (m_casterBatches.empty() || m_casterBatches.back().mesh != in->mesh || m_casterBatches.back().material != in->material)
+                    {
+                        DrawBatch b{};
+                        b.mesh = in->mesh;
+                        b.material = in->material;
+                        b.flags = m_materials[in->material].flags;
+                        b.instanceByteOffset = static_cast<uint32_t>(t.offset + i * INSTANCE_STRIDE);
+                        m_casterBatches.push_back(b);
+                    }
+                    ++m_casterBatches.back().instanceCount;
+                }
+            }
+        }
+
         // 뼈대 캐릭터: 월드 행렬 1개 + 뼈 행렬들을 올리고, 부위마다 묶음 하나
         if (view.skinned)
             for (const SkinnedDraw& sd : *view.skinned)
@@ -422,24 +510,29 @@ namespace witch
 
     void Renderer::ComputeShadowMatrix(const SceneView& view, XMFLOAT4X4& out, float& texelWorld) const
     {
+        // 큐브 상자(위는 그림자 높이까지)의 8 꼭짓점을 빛 공간에 넣어 딱 맞는 직교 범위를 잡는다.
+        // 빛 공간 원점은 세계 원점에 고정 → 범위를 텍셀 단위로 맞추면 큐브가 움직여도 그림자 가장자리가 떨리지 않는다.
         const XMFLOAT3 mn = view.cube->Min(), mx = view.cube->Max();
-        XMVECTOR vmn = XMLoadFloat3(&mn), vmx = XMLoadFloat3(&mx);
-        XMVECTOR center = (vmn + vmx) * 0.5f;
-        const float radius = XMVectorGetX(XMVector3Length(vmx - vmn)) * 0.5f;
-
         XMVECTOR dir = XMVector3Normalize(XMLoadFloat3(&view.lighting.lightDir));
         XMVECTOR up = std::fabs(XMVectorGetY(dir)) > 0.99f ? XMVectorSet(0, 0, 1, 0) : XMVectorSet(0, 1, 0, 0);
-        XMMATRIX lv = XMMatrixLookAtLH(center - dir * (radius * 2.0f), center, up);
-        XMMATRIX lp = XMMatrixOrthographicLH(radius * 2.0f, radius * 2.0f, 0.1f, radius * 4.0f);
+        XMMATRIX lv = XMMatrixLookToLH(XMVectorZero(), dir, up);
 
-        // 텍셀 단위로 고정: 큐브가 움직여도 그림자 가장자리가 떨리지 않게.
-        const float half = SHADOW_MAP_SIZE * 0.5f;
-        XMVECTOR o = XMVector3Transform(XMVectorZero(), lv * lp);
-        const float ox = XMVectorGetX(o) * half, oy = XMVectorGetY(o) * half;
-        lp.r[3] = XMVectorAdd(lp.r[3], XMVectorSet((std::round(ox) - ox) / half, (std::round(oy) - oy) / half, 0, 0));
-
+        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+        for (int c = 0; c < 8; ++c)
+        {
+            XMVECTOR p = XMVector3Transform(XMVectorSet(c & 1 ? mx.x : mn.x, c & 2 ? mx.y : mn.y, c & 4 ? mx.z : mn.z, 1), lv);
+            x0 = std::min(x0, XMVectorGetX(p)); x1 = std::max(x1, XMVectorGetX(p));
+            y0 = std::min(y0, XMVectorGetY(p)); y1 = std::max(y1, XMVectorGetY(p));
+            z0 = std::min(z0, XMVectorGetZ(p)); z1 = std::max(z1, XMVectorGetZ(p));
+        }
+        // 정사각 텍셀: 긴 쪽 기준 크기, 텍셀 격자에 맞춰 범위를 늘림
+        texelWorld = std::max(x1 - x0, y1 - y0) / float(SHADOW_MAP_SIZE - 2);
+        auto snapDown = [&](float v) { return std::floor(v / texelWorld) * texelWorld; };
+        x0 = snapDown(x0) - texelWorld; y0 = snapDown(y0) - texelWorld;
+        x1 = x0 + texelWorld * SHADOW_MAP_SIZE; y1 = y0 + texelWorld * SHADOW_MAP_SIZE;
+        // 해 쪽으로 40m 더: 큐브 밖 이웃 나무(그림자 투사체)도 그림자 맵에 들어오게
+        XMMATRIX lp = XMMatrixOrthographicOffCenterLH(x0, x1, y0, y1, z0 - 40.0f, z1 + 1.0f);
         XMStoreFloat4x4(&out, lv * lp);
-        texelWorld = radius * 2.0f / SHADOW_MAP_SIZE;
     }
 
     void Renderer::DrawBatches(ID3D12GraphicsCommandList* cl, bool shadowPass)
@@ -458,7 +551,18 @@ namespace witch
             if (!shadowPass) m_stats.triangles += uint64_t(m.indexCount / 3) * b.instanceCount;
         }
         if (shadowPass)
+        {
+            // 큐브 밖 그림자 투사체 (그림자 맵에만)
+            for (const DrawBatch& b : m_casterBatches)
+            {
+                const MeshHandle& m = m_meshes[b.mesh];
+                gpu::DrawConstants dc{ m.vertexOffset, b.instanceByteOffset, b.material, b.flags, 0, 0, 0, 0 };
+                cl->SetGraphicsRoot32BitConstants(0, sizeof(dc) / 4, &dc, 0);
+                cl->DrawIndexedInstanced(m.indexCount, b.instanceCount, m.indexOffset, 0, 0);
+                ++m_stats.drawCalls;
+            }
             return;
+        }
 
         // 외곽선 (집·소품·인물만)
         bool set = false;
@@ -547,7 +651,6 @@ namespace witch
         fc.skyBottom = L.skyBottom;
         fc.shadowTexel = 1.0f / SHADOW_MAP_SIZE;
         fc.frameIndex = m_device->FrameSlot();
-        fc.aoRadius = 0.35f;
 
         fc.vertexBufferIndex = m_meshPool.VertexSrv();
         fc.skinBufferIndex = m_meshPool.SkinSrv();
@@ -573,10 +676,42 @@ namespace witch
         }
         fc.viewportSize = { float(m_width), float(m_height) };
         fc.hdrIndex = m_hdr.srv;
-        fc.deepIndex = m_deep.srv;
+        fc.gAlbedoIndex = m_gAlbedo.srv;
+        fc.gNormalIndex = m_gNormal.srv;
+        fc.gMaterialIndex = m_gMaterial.srv;
         fc.depthIndex = m_depthSrv;
-        fc.aoIndex = m_ao.srv;
+        fc.visIndex = m_visB.srv;          // 잡음 제거 마지막 결과
         fc.displayIndex = m_display.srv;
+        const bool rt = m_rt && useRayTracing;
+        fc.tlasIndex = m_rt ? m_rtScene.TlasSrv() : 0;
+        fc.rayTracing = rt ? 1u : 0u;
+        fc.aoRays = aoRays;
+        fc.groundMaterial = m_matGround;
+        fc.sectionMaterial = m_matSection;
+        fc.waterMaterial = m_matWater;
+        fc.beamStrength = beamStrength;
+        LightShafts::Params sp;
+        {
+            // 틈 지도: 큐브 + 해 방향으로 기울어 들어오는 여유(4.5m). 세계 격자에 고정.
+            const float size = 2.0f * view.cube->halfSize + 9.0f;
+            const float texel = size / kGapMapSize;
+            fc.gapSize = size;
+            fc.gapOrigin = { std::floor((view.cube->center.x - size * 0.5f) / texel) * texel,
+                             std::floor((view.cube->center.y - size * 0.5f) / texel) * texel };
+            fc.gapPlaneY = view.cube->groundY + 1.3f;   // 수관 아래: 잎을 다 지나온 햇살 무늬
+            sp.origin = fc.gapOrigin;
+            sp.size = size;
+            sp.planeY = fc.gapPlaneY;
+            sp.groundY = view.cube->groundY;
+            sp.toSun = { -fc.sunDir.x, -fc.sunDir.y, -fc.sunDir.z };
+        }
+        // 빛 기둥: 지난 요청 읽기 → 나타남/사라짐 → 이번에 다시 찾을지
+        ++m_frame;
+        m_shafts.Poll(m_frame);
+        m_shafts.Animate(m_lastTime < 0 ? 0.0f : std::clamp(view.time - m_lastTime, 0.0f, 0.1f));
+        m_lastTime = view.time;
+        // 수관 그늘 비율을 재야 숲 연출을 정할 수 있으므로 기둥 세기와 상관없이 찾는다 (해 1.5° / 큐브 1m마다)
+        const bool detect = sp.toSun.y > 0.05f && m_shafts.WantDetection(sp);
         fc.bloomIndex = m_bloomA.srv;
         fc.bloomSigma = 22.0f * (float(m_width) / 1600.0f) / 4.0f;   // post_s1: GaussianBlur(22) @1600px
         fc.bloomTexel = { 1.0f / float(m_bloomA.width), 1.0f / float(m_bloomA.height) };
@@ -591,7 +726,25 @@ namespace witch
         cl->IASetIndexBuffer(&ibv);
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-        // 1) 그림자
+        // 1) 가시성 준비: 레이 트레이싱 장면(BLAS·TLAS) 또는 그림자 맵
+        if (rt)
+        {
+            ComPtr<ID3D12GraphicsCommandList4> cl4;
+            WITCH_CHECK(cl->QueryInterface(IID_PPV_ARGS(&cl4)));
+            RayTracingScene::TerrainInput ti;
+            if (m_heightfield)
+            {
+                ti.heightfield = m_heightfield;
+                ti.gridOrigin = fc.terrainGridOrigin;
+                ti.gridSize = m_terrainGridSize;
+                ti.gridIndices = m_terrainGrid;
+            }
+            m_rtInstances = m_visible;
+            m_rtInstances.insert(m_rtInstances.end(), m_casters.begin(), m_casters.end());
+            m_rtScene.Build(cl4.Get(), m_meshes, m_rtInstances, view.skinned, ti);
+        }
+        // 그림자 맵: 대체 경로의 그림자 + 빛 기둥 자리 찾기(가끔)
+        if (!rt || detect)
         {
             auto b = dx::Transition(m_shadow.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             cl->ResourceBarrier(1, &b);
@@ -607,17 +760,17 @@ namespace witch
             cl->ResourceBarrier(1, &b);
         }
 
-        // 2) 본 패스: 색 + 깊은 그늘색
+        // 2) 본 패스 = G버퍼 (기본색·법선·재질)
         {
-            D3D12_RESOURCE_BARRIER bs[2] = {
-                dx::Transition(m_hdr.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-                dx::Transition(m_deep.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET) };
-            cl->ResourceBarrier(2, bs);
-            D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2] = { m_hdr.rtv, m_deep.rtv };
-            cl->OMSetRenderTargets(2, rtvs, FALSE, &m_depthDsv);
+            Target* g[3] = { &m_gAlbedo, &m_gNormal, &m_gMaterial };
+            D3D12_RESOURCE_BARRIER bs[3];
+            for (int i = 0; i < 3; ++i)
+                bs[i] = dx::Transition(g[i]->resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            cl->ResourceBarrier(3, bs);
+            D3D12_CPU_DESCRIPTOR_HANDLE rtvs[3] = { m_gAlbedo.rtv, m_gNormal.rtv, m_gMaterial.rtv };
+            cl->OMSetRenderTargets(3, rtvs, FALSE, &m_depthDsv);
             const float clear[4] = { 0, 0, 0, 0 };
-            cl->ClearRenderTargetView(m_hdr.rtv, clear, 0, nullptr);
-            cl->ClearRenderTargetView(m_deep.rtv, clear, 0, nullptr);
+            for (int i = 0; i < 3; ++i) cl->ClearRenderTargetView(rtvs[i], clear, 0, nullptr);
             cl->ClearDepthStencilView(m_depthDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
             D3D12_VIEWPORT vp{ 0, 0, float(m_width), float(m_height), 0, 1 };
             D3D12_RECT sc{ 0, 0, LONG(m_width), LONG(m_height) };
@@ -625,15 +778,52 @@ namespace witch
             cl->RSSetScissorRects(1, &sc);
             DrawTerrain(cl, false);
             DrawBatches(cl, false);
-            D3D12_RESOURCE_BARRIER be[3] = {
-                dx::Transition(m_hdr.resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                dx::Transition(m_deep.resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-                dx::Transition(m_depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) };
-            cl->ResourceBarrier(3, be);
+            D3D12_RESOURCE_BARRIER be[4];
+            for (int i = 0; i < 3; ++i)
+                be[i] = dx::Transition(g[i]->resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            be[3] = dx::Transition(m_depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            cl->ResourceBarrier(4, be);
         }
 
-        // 3) AO → 합성 → 블룸 → 마무리
-        FullscreenPass(cl, m_psoAO.Get(), m_ao);
+        // 3) 가시성(그림자·AO) → 잡음 제거(AO, 3단 À-trous) → 툰 결정
+        FullscreenPass(cl, rt ? m_psoVisRT.Get() : m_psoVisRaster.Get(), m_visA);
+        FullscreenPass(cl, m_psoDenoise.Get(), m_visB, m_visA.srv, 1);
+        FullscreenPass(cl, m_psoDenoise.Get(), m_visA, m_visB.srv, 2);
+        FullscreenPass(cl, m_psoDenoise.Get(), m_visB, m_visA.srv, 4);
+        FullscreenPass(cl, m_psoResolve.Get(), m_hdr);
+        if (detect)
+        {
+            FullscreenPass(cl, m_psoGapMap.Get(), m_gapMap);
+            m_shafts.RequestReadback(cl, m_gapMap.resource.Get(), sp, m_frame);
+        }
+
+        // 숲의 빛 기둥: 툰 결과 위에 더함 (깊이 비교만, 쓰지 않음)
+        D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        uint64_t beamOffset = 0;
+        const uint32_t beamVerts = beamStrength > 0.01f ? m_shafts.BuildVertices(*m_device, beamOffset) : 0;
+        if (beamVerts > 0)
+        {
+            depthState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_DEPTH_READ;
+            D3D12_RESOURCE_BARRIER bb[2] = {
+                dx::Transition(m_hdr.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                dx::Transition(m_depth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, depthState) };
+            cl->ResourceBarrier(2, bb);
+            cl->OMSetRenderTargets(1, &m_hdr.rtv, FALSE, &m_depthDsvReadOnly);
+            D3D12_VIEWPORT vp{ 0, 0, float(m_width), float(m_height), 0, 1 };
+            D3D12_RECT sc{ 0, 0, LONG(m_width), LONG(m_height) };
+            cl->RSSetViewports(1, &vp);
+            cl->RSSetScissorRects(1, &sc);
+            gpu::DrawConstants dc{};
+            dc.instanceByteOffset = static_cast<uint32_t>(beamOffset);
+            cl->SetGraphicsRoot32BitConstants(0, sizeof(dc) / 4, &dc, 0);
+            cl->SetPipelineState(m_psoBeam.Get());
+            cl->DrawInstanced(beamVerts, 1, 0, 0);
+            ++m_stats.drawCalls;
+            auto back = dx::Transition(m_hdr.resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            cl->ResourceBarrier(1, &back);
+        }
+
+        // 4) 합성 → 블룸 → 마무리
         FullscreenPass(cl, m_psoComposite.Get(), m_display);
         FullscreenPass(cl, m_psoBright.Get(), m_bloomA);
         FullscreenPass(cl, m_psoBlur.Get(), m_bloomB, m_bloomA.srv, 0);
@@ -642,7 +832,7 @@ namespace witch
         FullscreenPass(cl, m_psoBlur.Get(), m_bloomA, m_bloomB.srv, 1);
         {
             // 마지막 블룸은 bloomA에 있다
-            auto b = dx::Transition(m_depth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            auto b = dx::Transition(m_depth.Get(), depthState, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             cl->ResourceBarrier(1, &b);
             D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_device->BackBufferRtv();
             cl->OMSetRenderTargets(1, &rtv, FALSE, nullptr);

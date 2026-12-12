@@ -126,6 +126,12 @@ namespace witch::rhi
         WITCH_CHECK(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &opt, sizeof(opt)));
         if (opt.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_3)
             throw std::runtime_error("GPU does not support resource binding tier 3 (needed for bindless)");
+
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5{};
+        if (SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5))) &&
+            o5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 && SUCCEEDED(m_device.As(&m_device5)))
+            m_rayTracing = true;
+        LogLine(L"[rhi] 인라인 레이 트레이싱(DXR 1.1): %s", m_rayTracing ? L"사용" : L"없음 → 그림자 맵·화면공간 AO");
     }
 
     void Device::CreateSwapChain(HWND hwnd)
@@ -193,6 +199,7 @@ namespace witch::rhi
             CloseHandle(m_fenceEvent);
             m_fenceEvent = nullptr;
         }
+        m_device5.Reset();
         m_device.Reset();
     }
 
@@ -419,7 +426,28 @@ namespace witch::rhi
         return idx;
     }
 
+    uint32_t Device::CreateAccelerationStructureSrv(D3D12_GPU_VIRTUAL_ADDRESS address)
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC d{};
+        d.Format = DXGI_FORMAT_UNKNOWN;
+        d.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+        d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        d.RaytracingAccelerationStructure.Location = address;
+        uint32_t idx = AllocateDescriptor();
+        m_device->CreateShaderResourceView(nullptr, &d, CpuDescriptor(idx));
+        return idx;
+    }
+
     // ────────────────────────────────────────────────────────────── 자원
+
+    ComPtr<ID3D12Resource> Device::CreateBufferInState(UINT64 size, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state)
+    {
+        auto hp = dx::HeapProps(D3D12_HEAP_TYPE_DEFAULT);
+        auto desc = dx::BufferDesc(size, flags);
+        ComPtr<ID3D12Resource> r;
+        WITCH_CHECK(m_device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&r)));
+        return r;
+    }
 
     ComPtr<ID3D12Resource> Device::CreateBuffer(UINT64 size, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_FLAGS flags)
     {

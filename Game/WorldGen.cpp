@@ -148,6 +148,7 @@ namespace witch
             m.flags = flags;
             m.rimStrength = rim;
             m.aoStrength = ao;
+            m.aoDistance = 0.9f;        // lib4 toon() 기본 AO 거리
             m.sectionColor = m.baseColor;
             m.outlineWidth = 0.012f;    // 셰이딩 규칙 6: 1.2cm
             m.outlineColor = { m.baseColor.x * 0.35f, m.baseColor.y * 0.3f, m.baseColor.z * 0.35f };
@@ -181,11 +182,24 @@ namespace witch
         g_trees.clear();
         for (const Oak& o : kOaks) g_trees.push_back({ o.x, o.z, o.CR });
         std::vector<XMFLOAT4> farTrees;   // x, z, scale, kind
+        // 시험 숲: 빽빽한 참나무 숲 한 곳 (갓레이 확인용). 시작 지점 장면 밖.
+        const XMFLOAT2 grove0{ -46.0f, 8.0f }, grove1{ -16.0f, 36.0f };
+        auto inGrove = [&](float x, float z) { return x > grove0.x - 2 && x < grove1.x + 2 && z > grove0.y - 2 && z < grove1.y + 2; };
+        for (float z = grove0.y; z <= grove1.y; z += 3.6f)
+            for (float x = grove0.x; x <= grove1.x; x += 3.6f)
+            {
+                const float tx = x + rng.Range(-1.1f, 1.1f), tz = z + rng.Range(-1.1f, 1.1f);
+                if (StreamDist(tx, tz) < 3.5f) continue;
+                const float sc = rng.Range(0.9f, 1.15f);
+                farTrees.push_back({ tx, tz, sc, float(2 + rng.Next() % 2) });   // 2·3 = 잎이 빽빽한 숲 나무
+                g_trees.push_back({ tx, tz, 3.0f * sc });
+            }
         for (float z = -kWorldHalf + 6; z < kWorldHalf - 6; z += 13.0f)
             for (float x = -kWorldHalf + 6; x < kWorldHalf - 6; x += 13.0f)
             {
                 const float tx = x + rng.Range(-4, 4), tz = z + rng.Range(-4, 4);
                 if (std::fabs(tx) < 10 && std::fabs(tz) < 10) continue;
+                if (inGrove(tx, tz)) continue;
                 if (StreamDist(tx, tz) < 3.5f) continue;
                 const float sc = rng.Range(0.85f, 1.2f);
                 farTrees.push_back({ tx, tz, sc, float(rng.Next() % 2) });
@@ -198,6 +212,34 @@ namespace witch
         hf.Create(n, n, kCell, { -kWorldHalf, -kWorldHalf });
         w.waterLevel.resize(size_t(n) * n);
         w.groundColor.resize(size_t(n) * n);
+        // 숲 밀도 = 반경 7m 안 수관 덮임 비율 (1m 격자로 먼저 계산). 덮임 45%부터 70%까지 0→1.
+        // 외딴 나무 한두 그루(시작 지점 참나무 포함)는 숲이 아님 → 갓레이 없음.
+        const int cn = int(2 * kWorldHalf) + 1;
+        std::vector<float> cover(size_t(cn) * cn, 0.0f);
+        {
+            const float R = 7.0f;
+            for (const TreeSpot& t : g_trees)
+            {
+                const float area = XM_PI * t.cr * t.cr / (XM_PI * R * R);
+                const int i0 = std::max(0, int(t.x - R + kWorldHalf)), i1 = std::min(cn - 1, int(t.x + R + kWorldHalf) + 1);
+                const int j0 = std::max(0, int(t.z - R + kWorldHalf)), j1 = std::min(cn - 1, int(t.z + R + kWorldHalf) + 1);
+                for (int j = j0; j <= j1; ++j)
+                    for (int i = i0; i <= i1; ++i)
+                    {
+                        const float d = std::hypot(i - kWorldHalf - t.x, j - kWorldHalf - t.z);
+                        cover[size_t(j) * cn + i] += area * (1.0f - Smooth(R - 1.5f, R, d));
+                    }
+            }
+        }
+        auto forestAt = [&](float x, float z)
+        {
+            const float fx = std::clamp(x + kWorldHalf, 0.0f, float(cn - 1)), fz = std::clamp(z + kWorldHalf, 0.0f, float(cn - 1));
+            const int i = std::min(int(fx), cn - 2), j = std::min(int(fz), cn - 2);
+            const float u = fx - i, v = fz - j;
+            const float c = (cover[size_t(j) * cn + i] * (1 - u) + cover[size_t(j) * cn + i + 1] * u) * (1 - v) +
+                            (cover[size_t(j + 1) * cn + i] * (1 - u) + cover[size_t(j + 1) * cn + i + 1] * u) * v;
+            return Smooth(0.45f, 0.7f, c);
+        };
         const XMFLOAT3 under = Lin(0x5A6C32), under2 = Lin(0x70833C), litter = Lin(0x6E5A3A);
         const XMFLOAT3 trod = Lin(0x9C8466), soil = Lin(0x7A6449), bed = Lin(0x86735A);
         for (uint32_t j = 0; j < n; ++j)
@@ -215,25 +257,30 @@ namespace witch
                 c = MixC(c, litter, zn.shade * 0.6f);
                 if (zn.bare) c = MixC(trod, soil, std::clamp((zn.dp - 0.1f) / 0.3f, 0.0f, 1.0f));
                 if (zn.sd < 0.85f) c = bed;
-                // 풀 그늘 AO: 긴 풀 초지는 어둡고, 잔디·그늘은 중간, 맨땅은 트임
-                float ao = zn.lawn > 0.5f ? 0.5f : zn.shade > 0.35f ? 0.48f : 0.3f - 0.1f * zn.moist;
-                if (zn.bare || zn.sd < 0.85f) ao = 1.0f;
-                w.groundColor[k] = PackColor(c, ao);
+                // 목업 scene_s1.py의 지면 지도는 8비트 sRGB 이미지(float_buffer 없음)에 선형 값을 써 넣어,
+                // Blender가 그 값을 sRGB로 한 번 더 풀었다 → 실제로 보인 지면 색 = sRGB→선형을 두 번 거친 값 (훨씬 어두움).
+                // 승인된 목업의 바닥 색이 이것이므로 그대로 맞춘다.
+                auto decode = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+                c = { decode(c.x), decode(c.y), decode(c.z) };
+                // 알파 = 숲 밀도 (갓레이)
+                w.groundColor[k] = PackColor(c, forestAt(x, z));
             }
         r.SetTerrain(hf, cubeHalfSize, w.waterLevel, w.groundColor);
 
         // ── 재질
         gpu::GpuMaterial m;
-        m = Toon(0xFFFFFF, kTintGreen, MATERIAL_THIN, 0.18f, 0.55f); m.normalUpBlend = 0.8f;
+        // AO 거리 = 목업 재질의 AO 노드 Distance (grass 0.22, herb 0.15, leaf 0.7, litter 0.2, bark 0.5)
+        m = Toon(0xFFFFFF, kTintGreen, MATERIAL_THIN, 0.18f, 0.55f); m.normalUpBlend = 0.8f; m.aoDistance = 0.22f;
         const uint32_t matGrass = r.AddMaterial(m);
-        m = Toon(0xFFFFFF, kTintHerb, MATERIAL_THIN, 0.2f, 0.5f); m.normalUpBlend = 0.5f; m.backColor = Lin(0xE6EAC6); m.backMix = 0.15f;
+        m = Toon(0xFFFFFF, kTintHerb, MATERIAL_THIN, 0.2f, 0.5f); m.normalUpBlend = 0.5f; m.backColor = Lin(0xE6EAC6); m.backMix = 0.15f; m.aoDistance = 0.15f;
         const uint32_t matHerb = r.AddMaterial(m);
-        m = Toon(0xFFFFFF, kTintGreen, MATERIAL_THIN, 0.25f, 0.7f); m.backColor = Lin(0xB9C78E); m.backMix = 0.45f;
+        m = Toon(0xFFFFFF, kTintGreen, MATERIAL_THIN, 0.25f, 0.7f); m.backColor = Lin(0xB9C78E); m.backMix = 0.45f; m.aoDistance = 0.7f;
         const uint32_t matLeaf = r.AddMaterial(m);
-        m = Toon(0xFFFFFF, kTintEarth, MATERIAL_THIN, 0.0f, 0.5f); m.normalUpBlend = 0.85f;
+        m = Toon(0xFFFFFF, kTintEarth, MATERIAL_THIN, 0.0f, 0.5f); m.normalUpBlend = 0.85f; m.aoDistance = 0.2f;
         const uint32_t matLitter = r.AddMaterial(m);
         m = Noise3(Toon(0x5C5146, kTintBark, MATERIAL_SOLID, 0.35f, 0.5f), 0x83786A, 7.0f, { 4, 0.5f, 4 });
         m.sectionColor = Lin(0xD0AA80);   // 잘린 나무 속 (나이테 색)
+        m.aoDistance = 0.5f;
         const uint32_t matBark = r.AddMaterial(m);
         const uint32_t matStone = r.AddMaterial(Outline(Noise3(Toon(0xB1A594, kTintStone, MATERIAL_SOLID), 0x958A7C, 4.0f), 0x544C44));
         const uint32_t matStone2 = r.AddMaterial(Outline(Noise3(Toon(0x8C847A, kTintStone, MATERIAL_SOLID), 0x756E66, 4.0f), 0x46403A));
@@ -309,11 +356,12 @@ namespace witch
             oak(p, o.x, o.z, 0.0f, 1.0f);
         }
         {
-            uint32_t farWood[2], farLeaves[2];
-            for (int k = 0; k < 2; ++k)
+            uint32_t farWood[4], farLeaves[4];
+            for (int k = 0; k < 4; ++k)
             {
                 StandIn::OakParams p;
                 p.height = 5.6f; p.crownRadius = 2.6f; p.trunkHeight = 1.45f; p.seed = 11 + k;
+                if (k >= 2) { p.crownRadius = 3.0f; p.height = 6.2f; p.leafDensity = 3.0f; }   // 시험 숲: 수관이 닫히게
                 farWood[k] = r.AddMesh(StandIn::OakWood(p));
                 farLeaves[k] = r.AddMesh(StandIn::OakLeaves(p));
             }

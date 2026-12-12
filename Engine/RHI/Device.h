@@ -65,10 +65,17 @@ namespace witch::rhi
         uint32_t CreateStructuredSrv(ID3D12Resource* buffer, UINT elementCount, UINT stride);
         uint32_t CreateRawSrv(ID3D12Resource* buffer, UINT64 byteSize);
         uint32_t CreateTextureSrv(ID3D12Resource* texture, DXGI_FORMAT format);
+        uint32_t CreateAccelerationStructureSrv(D3D12_GPU_VIRTUAL_ADDRESS address);
+
+        // 인라인 레이 트레이싱 (DXR 1.1, RayQuery). 없으면 그림자 맵·화면공간 AO로 대체한다.
+        bool          RayTracingSupported() const { return m_rayTracing; }
+        ID3D12Device5* Native5() const { return m_device5.Get(); }
 
         // ── 자원 ───────────────────────────────────────────────
         ComPtr<ID3D12Resource> CreateBuffer(UINT64 size, D3D12_HEAP_TYPE heap = D3D12_HEAP_TYPE_DEFAULT,
                                             D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
+        // 상태를 직접 정하는 버퍼 (가속 구조: RAYTRACING_ACCELERATION_STRUCTURE, 스크래치: UNORDERED_ACCESS)
+        ComPtr<ID3D12Resource> CreateBufferInState(UINT64 size, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state);
         ComPtr<ID3D12Resource> CreateTexture2D(DXGI_FORMAT format, UINT width, UINT height,
                                                D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES initialState,
                                                const D3D12_CLEAR_VALUE* clear = nullptr);
@@ -126,6 +133,8 @@ namespace witch::rhi
 
         ComPtr<IDXGIFactory6>             m_factory;
         ComPtr<ID3D12Device>              m_device;
+        ComPtr<ID3D12Device5>             m_device5;
+        bool                              m_rayTracing = false;
         ComPtr<ID3D12CommandQueue>        m_queue;
         ComPtr<IDXGISwapChain3>           m_swapChain;
         ComPtr<ID3D12InfoQueue>           m_infoQueue;

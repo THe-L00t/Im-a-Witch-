@@ -3,8 +3,7 @@
 // 색은 셰이딩목업 scene_s1.py 의 b_ground(지면 색 지도 + 옆면 층) / water 재질을 옮김.
 #include "Common.hlsli"
 
-static const float3 kTintGround = float3(0.60, 0.64, 0.86);   // scene_s1 ground tint
-static const float3 kTintWater = float3(0.62, 0.70, 0.90);    // lib4 TINT water
+// 지형·물·단면 재질 값(tint 등)은 렌더러 내장 재질 (Renderer.cpp)
 
 struct TVOut
 {
@@ -73,19 +72,12 @@ float3 StrataColor(float3 wp, float along)
     return lerp(c, Hex(0xB8AA98), peb);
 }
 
-MainOut PSTerrain(TVOut i)
+GBufferOut PSTerrain(TVOut i)
 {
     ClipToCube(i.wp);
     float3 N = normalize(i.nrm);
-    float4 g = GroundColor(i.wp.xz);
-    bool top = N.y > 0.6;
-    if (gFrame.debugView == 3) { MainOut d; d.color = float4(g.aaa * g.aaa, 1); d.deep = 0; return d; }
-    float3 base = top ? g.rgb : StrataColor(i.wp, i.wp.x + i.wp.z);
-    // 풀에 덮인 땅은 풀 그늘 안 (긴 풀 초지일수록)
-    float sh = SampleShadow(i.wp, N) * (top ? Ramp(0.35, 0.6, g.a) : 1.0);
-    ToonOut t = ToonShadeEx(base, kTintGround, N, i.wp, 0, sh);
-    if (top) t.color = lerp(t.color, t.deep, Ramp(0.52, 0.42, g.a) * 0.4);   // 풀에 덮인 땅 (ground aostr 0.4)
-    return MakeOut(t, 0.4);
+    float3 base = N.y > 0.6 ? GroundColor(i.wp.xz).rgb : StrataColor(i.wp, i.wp.x + i.wp.z);
+    return MakeGBuffer(base, N, gFrame.groundMaterial, PIXEL_LIT);
 }
 
 // ── 수면 ────────────────────────────────────────────────────────
@@ -109,19 +101,15 @@ float3 WaterBase(float3 wp)
     return lerp(Hex(0x79A6CC), Hex(0x9CC0DE), n);
 }
 
-MainOut PSWater(TVOut i)
+GBufferOut PSWater(TVOut i)
 {
     ClipToCube(i.wp);
     if (i.wp.y <= TerrainHeight(i.wp.xz) + 0.002)
         discard;
-    // 끊긴 점 하이라이트: 잔물결 법선
+    // 잔물결 법선 (끊긴 점 하이라이트는 물 재질의 specThreshold로 툰 결정에서)
     float2 r = float2(ValueNoise(i.wp.xz * 9.0 + gFrame.time * 0.4), ValueNoise(i.wp.xz * 9.0 + 31.0 - gFrame.time * 0.3)) - 0.5;
     float3 N = normalize(float3(r.x * 0.12, 1, r.y * 0.12));
-    ToonOut t = ToonShadeEx(WaterBase(i.wp), kTintWater, kUp, i.wp, 0);
-    float3 V = normalize(gFrame.cameraPos - i.wp);
-    float s = Ramp(0.9985, 0.9990, dot(reflect(-V, N), -gFrame.sunDir)) * t.lit;
-    t.color = lerp(t.color, float3(1.6, 1.55, 1.4), s);
-    return MakeOut(t, 0);
+    return MakeGBuffer(WaterBase(i.wp), N, gFrame.waterMaterial, PIXEL_LIT);
 }
 
 // ── 단면 벽 ─────────────────────────────────────────────────────
@@ -168,15 +156,14 @@ SVOut VSSection(uint vid : SV_VertexID, uint side : SV_InstanceID)
     return o;
 }
 
-MainOut PSSection(SVOut i)
+GBufferOut PSSection(SVOut i)
 {
     float along = i.wp.x + i.wp.z;
     if (i.wp.y > i.surfaceY + 0.001)
     {
         // 물 단면: 위는 밝고 아래로 갈수록 짙은 물색
         float d = saturate((WaterLevel(i.wp.xz) - i.wp.y) / 0.5);
-        float3 w = lerp(Hex(0x9CC0DE), Hex(0x6F9BC4), d);
-        return MakeOut(ToonShadeEx(w, kTintWater, i.nrm, i.wp, 0, 1), 0);
+        return MakeGBuffer(lerp(Hex(0x9CC0DE), Hex(0x6F9BC4), d), i.nrm, gFrame.waterMaterial, PIXEL_LIT);
     }
-    return MakeOut(ToonShadeEx(StrataColor(i.wp, along), kTintGround, i.nrm, i.wp, 0), 0.4);
+    return MakeGBuffer(StrataColor(i.wp, along), i.nrm, gFrame.sectionMaterial, PIXEL_LIT);
 }

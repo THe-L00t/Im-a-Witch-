@@ -35,7 +35,13 @@ call :compile Terrain PSSection ps
 call :compile Terrain VSWater vs
 call :compile Terrain PSWater ps
 call :compile Post VSFullscreen vs
-call :compile Post PSAO ps
+call :compile Lighting PSVisibilityRT ps
+call :compile Lighting PSVisibilityRaster ps
+call :compile Lighting PSDenoise ps
+call :compile Lighting PSResolve ps
+call :compile Lighting PSGapMap ps
+call :compile Beam VSBeam vs
+call :compile Beam PSBeam ps
 call :compile Post PSComposite ps
 call :compile Post PSBright ps
 call :compile Post PSBlur ps
@@ -45,7 +51,7 @@ if not "!ERR!"=="0" (
   echo error: 셰이더 컴파일 실패
   exit /b 1
 )
-echo 셰이더 21개 컴파일 완료 ^(%CFG%^)
+echo 셰이더 27개 컴파일 완료 ^(%CFG%^)
 exit /b 0
 
 :compile

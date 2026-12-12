@@ -34,6 +34,11 @@ namespace witch
         GameClock     m_clock;
         float         m_timeSpeed = 1.0f;
         bool          m_lockCube = false;
+        float         m_forestMood = 0.0f;     // 0 = 트인 곳, 1 = 숲 안 (조명 연출·빛 기둥)
+        float         m_beamOverride = -1.0f;
+        bool          m_firstUpdate = true;
+        double        m_frameTimeSum = 0;    // 프레임 시간 측정 (처음 60프레임 제외)
+        uint32_t      m_frameCount = 0;
         DirectX::XMFLOAT2 m_lockedCenter{ 0, 0 };
 
         // 주인공 (뼈대 캐릭터)

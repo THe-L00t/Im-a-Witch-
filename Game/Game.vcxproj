@@ -94,7 +94,9 @@
     <ClCompile Include="WorldGen.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\Shaders\Beam.hlsl" />
     <None Include="..\Shaders\Common.hlsli" />
+    <None Include="..\Shaders\Lighting.hlsl" />
     <None Include="..\Shaders\Mesh.hlsl" />
     <None Include="..\Shaders\Post.hlsl" />
     <None Include="..\Shaders\Terrain.hlsl" />

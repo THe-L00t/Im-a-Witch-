@@ -82,6 +82,8 @@ namespace witch
         uint32_t VertexSrv() const { return m_vertexSrv; }
         uint32_t SkinSrv() const { return m_skinSrv; }
         D3D12_INDEX_BUFFER_VIEW IndexView() const;
+        D3D12_GPU_VIRTUAL_ADDRESS VertexAddress() const { return m_vertexBuffer->GetGPUVirtualAddress(); }
+        D3D12_GPU_VIRTUAL_ADDRESS IndexAddress() const { return m_indexBuffer->GetGPUVirtualAddress(); }
         uint32_t VertexCount() const { return m_vertexCount; }
         uint32_t IndexCount() const { return m_indexCount; }
 

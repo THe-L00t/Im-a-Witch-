@@ -76,6 +76,8 @@
     <ClInclude Include="Render\InstanceGrid.h" />
     <ClInclude Include="Render\Mesh.h" />
     <ClInclude Include="Render\Renderer.h" />
+    <ClInclude Include="Render\RayTracing.h" />
+    <ClInclude Include="Render\LightShafts.h" />
     <ClInclude Include="..\Shaders\Shared.hlsli" />
   </ItemGroup>
   <ItemGroup>
@@ -92,6 +94,8 @@
     <ClCompile Include="Render\InstanceGrid.cpp" />
     <ClCompile Include="Render\Mesh.cpp" />
     <ClCompile Include="Render\Renderer.cpp" />
+    <ClCompile Include="Render\RayTracing.cpp" />
+    <ClCompile Include="Render\LightShafts.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

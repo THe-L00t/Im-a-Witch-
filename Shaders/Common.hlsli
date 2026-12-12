@@ -44,6 +44,47 @@ float3 CubeEntryNormal(float3 p)
     return float3(0, 0, d.z > 0 ? -1 : 1);
 }
 
+// 시선이 큐브에 들어온 점 (잘린 고체 단면의 실제 위치). p = 카메라에서 보이는 뒷면 위의 점.
+float3 CubeEntryPoint(float3 p)
+{
+    float3 o = gFrame.cameraPos;
+    float3 d = p - o;
+    float t = 0;
+    if (abs(d.x) > 1e-6) t = max(t, min((gFrame.cubeMin.x - o.x) / d.x, (gFrame.cubeMax.x - o.x) / d.x));
+    if (abs(d.z) > 1e-6) t = max(t, min((gFrame.cubeMin.z - o.z) / d.z, (gFrame.cubeMax.z - o.z) / d.z));
+    return o + d * min(t, 1.0);
+}
+
+// 큐브 안에서 출발한 레이가 큐브를 나가는 거리 (위는 그림자 높이까지). 그 너머의 가림은 세지 않는다
+// = 목업처럼 큐브 밖은 없는 것으로 친다 (불리언 절단과 같은 결과).
+float CubeExitDistance(float3 o, float3 d)
+{
+    float3 mn = gFrame.cubeMin, mx = gFrame.cubeMax;
+    float t = 1e9;
+    [unroll] for (int k = 0; k < 3; ++k)
+    {
+        if (abs(d[k]) > 1e-7)
+            t = min(t, max((mn[k] - o[k]) / d[k], (mx[k] - o[k]) / d[k]));
+    }
+    return max(t, 0.0);
+}
+
+// ── 화면 ────────────────────────────────────────────────────────
+float3 WorldFromDepth(float2 uv, float depth)
+{
+    float4 ndc = float4(uv.x * 2 - 1, 1 - uv.y * 2, depth, 1);
+    float4 w = mul(ndc, gFrame.invViewProj);
+    return w.xyz / w.w;
+}
+
+float LoadDepth(int2 px)
+{
+    Texture2D<float> d = ResourceDescriptorHeap[gFrame.depthIndex];
+    return d.Load(int3(clamp(px, int2(0, 0), int2(gFrame.viewportSize) - 1), 0));
+}
+
+float3 PixelWorld(int2 px) { return WorldFromDepth((px + 0.5) / gFrame.viewportSize, LoadDepth(px)); }
+
 // ── 자원 ────────────────────────────────────────────────────────
 GpuMaterial LoadMaterial(uint id)
 {
@@ -83,7 +124,7 @@ float WaterLevel(float2 xz)
     return w.SampleLevel(gLinearClamp, HeightUV(xz), 0);
 }
 
-float4 GroundColor(float2 xz)   // rgb = 지면 색, a = 풀 그늘 AO (풀 덮인 땅은 낮음)
+float4 GroundColor(float2 xz)   // rgb = 지면 색, a = 숲 밀도 (갓레이: 둘레 수관 덮임이 높은 숲에서만. 탁 트인 곳·외딴 나무 = 0)
 {
     Texture2D<float4> g = ResourceDescriptorHeap[gFrame.groundColorIndex];
     return g.SampleLevel(gLinearClamp, HeightUV(xz), 0);
@@ -133,7 +174,8 @@ float Fbm3(float3 p, int octaves)
 }
 
 // ── 그림자 ──────────────────────────────────────────────────────
-float SampleShadow(float3 wp, float3 n)
+// 그림자 맵 비교 한 번 (섞지 않음: 0 또는 1). 반그림자·PCF 없음.
+float ShadowMapBinary(float3 wp, float3 n)
 {
     float3 p = wp + n * gFrame.shadowNormalBias;
     float4 s = mul(float4(p, 1), gFrame.lightViewProj);
@@ -141,13 +183,16 @@ float SampleShadow(float3 wp, float3 n)
     if (any(uv < 0) || any(uv > 1) || s.z > 1)
         return 1;
     Texture2D<float> sm = ResourceDescriptorHeap[gFrame.shadowMapIndex];
-    float t = gFrame.shadowTexel;
-    float sum = 0;
-    sum += sm.SampleCmpLevelZero(gShadowSampler, uv + float2(-0.5, -0.5) * t, s.z);
-    sum += sm.SampleCmpLevelZero(gShadowSampler, uv + float2( 0.5, -0.5) * t, s.z);
-    sum += sm.SampleCmpLevelZero(gShadowSampler, uv + float2(-0.5,  0.5) * t, s.z);
-    sum += sm.SampleCmpLevelZero(gShadowSampler, uv + float2( 0.5,  0.5) * t, s.z);
-    return sum * 0.25;
+    int2 t = int2(uv * SHADOW_MAP_SIZE);
+    return s.z <= sm.Load(int3(t, 0)) ? 1.0 : 0.0;
+}
+
+// 이산적 경계(0.40에서 딱 끊음) + 1픽셀 앨리어싱 제거: 화면 미분 폭만큼만 덮임 비율.
+// 반그림자처럼 넓게 번지지 않는다 — 평평한 면에서는 미분이 0이라 완전히 딱 끊긴다.
+float AAStep(float edge, float x)
+{
+    float w = max(fwidth(x), 1e-5);
+    return saturate((x - edge) / w + 0.5);
 }
 
 // ── s1 툰 셰이딩 ────────────────────────────────────────────────
@@ -168,21 +213,26 @@ struct ToonOut
     float  lit;
 };
 
-// 1: 명암 2단 — 빛값(태양 × ndl × 그림자 + 환경광)을 0.40 ±0.015에서 끊는다. 면 안은 평탄(램버트 곱 없음).
-// 5: 림 — 빛 받는 면 가장자리(Facing 0.70~0.74)만, 색 = 기본색 × (1.45, 1.3, 1.05)
-ToonOut ToonShadeEx(float3 base, float3 tint, float3 N, float3 wp, float rimStrength, float shadowOverride = -1)
+// 계산은 사실적, 표현은 이산적:
+//   sh = 픽셀 안 표본(4개) 중 햇빛이 닿는 비율 (표본마다 0/1, 레이 트레이싱 또는 그림자 맵 한 번 비교)
+//   ao = 실제 기하로 계산한 가림 (1 = 트임)
+// 1: 명암 2단 — 표본마다 빛값(태양 × ndl × 그림자 + 하늘빛 × AO)을 0.40에서 딱 끊는다 (면 안은 평탄).
+//    픽셀 값 = 끊은 결과의 표본 평균 → 경계 픽셀 한 줄만 사이값 (앨리어싱 없음, 반그림자 없음).
+// 5: 림 — 빛 받는 면 가장자리(Facing 0.72)만, 색 = 기본색 × (1.45, 1.3, 1.05)
+ToonOut ToonShadeEx(float3 base, float3 tint, float3 N, float3 wp, float rimStrength, float sh, float ao = 1.0)
 {
     float3 V = normalize(gFrame.cameraPos - wp);
     float ndl = saturate(dot(N, -gFrame.sunDir));
-    float sh = shadowOverride >= 0 ? shadowOverride : SampleShadow(wp, N);
-    float light = gFrame.sunIntensity * ndl * sh + gFrame.ambient;
-    float lit = Ramp(0.385, 0.415, light);
+    float sky = gFrame.ambient * ao;
+    float litSun = AAStep(0.40, gFrame.sunIntensity * ndl + sky);   // 표본에 햇빛이 닿을 때
+    float litShadow = AAStep(0.40, sky);                             // 표본이 그림자 속일 때
+    float lit = lerp(litShadow, litSun, sh);
 
     float3 shade = ShadowColor(base, tint) * gFrame.shadeColor;
     float3 c = lerp(shade, base * gFrame.litColor, lit);
 
     float facing = 1.0 - saturate(abs(dot(N, V)));
-    float rim = Ramp(0.70, 0.74, facing) * lit * rimStrength;
+    float rim = AAStep(0.72, facing) * lit * rimStrength;
     c = lerp(c, base * float3(1.45, 1.3, 1.05) * gFrame.litColor / float3(1.07, 1.0, 0.90), rim);
 
     ToonOut o;
@@ -192,22 +242,19 @@ ToonOut ToonShadeEx(float3 base, float3 tint, float3 N, float3 wp, float rimStre
     return o;
 }
 
-float3 ToonShade(float3 base, float3 tint, float3 N, float3 wp, float rimStrength)
+// ── G버퍼 (본 패스 출력) ────────────────────────────────────────
+struct GBufferOut
 {
-    return ToonShadeEx(base, tint, N, wp, rimStrength).color;
-}
-
-// 본 패스 출력: 색 + AO 띠용 깊은 그늘색
-struct MainOut
-{
-    float4 color : SV_Target0;
-    float4 deep  : SV_Target1;
+    float4 albedo   : SV_Target0;   // 기본색 (발광은 세기까지 곱함)
+    float4 normal   : SV_Target1;   // 조명 법선
+    uint   material : SV_Target2;   // (재질 + 1) | 종류 << 16
 };
-MainOut MakeOut(ToonOut t, float aoStrength)
+GBufferOut MakeGBuffer(float3 albedo, float3 N, uint materialId, uint kind)
 {
-    MainOut o;
-    o.color = float4(t.color, 1);
-    o.deep = float4(t.deep, aoStrength);
+    GBufferOut o;
+    o.albedo = float4(albedo, 1);
+    o.normal = float4(normalize(N), 0);
+    o.material = (materialId + 1) | (kind << 16);
     return o;
 }
 

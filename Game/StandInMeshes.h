@@ -22,6 +22,7 @@ namespace witch::StandIn
     {
         float height = 6.6f, crownRadius = 3.0f, trunkHeight = 1.6f;
         uint32_t seed = 3;
+        float leafDensity = 1.0f;   // 잔가지 다발 수 배율 (숲 나무는 수관이 닫히게 크게)
         // 이 상자(나무 기준 좌표) 안에는 잔가지·잎을 두지 않는다 (집 피하기). min.x > max.x 이면 없음.
         DirectX::XMFLOAT3 avoidMin{ 1, 1, 1 }, avoidMax{ 0, 0, 0 };
     };
