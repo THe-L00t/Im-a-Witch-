@@ -131,9 +131,17 @@ namespace witch
         }
         m_pending.clear();
 
-        // 2) 지형 (큐브 격자 부분, 래스터와 같은 삼각형)
+        // 2) 지형 (큐브 격자 부분, 래스터와 같은 삼각형).
+        //    격자가 지난번과 같으면 그 BLAS를 그대로 쓴다 — 큐브가 지형 한 칸(12.5cm)을 넘어갈 때만 다시 만든다.
+        //    (예전에는 서 있을 때도 프레임마다 정점 4,489개를 채우고 BLAS를 새로 빌드했다.)
         bool haveTerrain = false;
-        if (terrain.heightfield && terrain.gridSize > 1)
+        const bool terrainCached = m_terrain.result && m_terrainBuilt.heightfield == terrain.heightfield &&
+                                   m_terrainBuilt.gridSize == terrain.gridSize &&
+                                   m_terrainBuilt.gridOrigin.x == terrain.gridOrigin.x && m_terrainBuilt.gridOrigin.y == terrain.gridOrigin.y &&
+                                   m_terrainBuilt.gridIndices.indexOffset == terrain.gridIndices.indexOffset;
+        if (terrain.heightfield && terrain.gridSize > 1 && terrainCached)
+            haveTerrain = true;
+        else if (terrain.heightfield && terrain.gridSize > 1)
         {
             const Heightfield& hf = *terrain.heightfield;
             const uint32_t n = terrain.gridSize;
@@ -160,6 +168,7 @@ namespace witch
             g.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
             g.Triangles.IndexCount = terrain.gridIndices.indexCount;
             BuildDynamic(cl, m_terrain, { g });
+            m_terrainBuilt = terrain;
             haveTerrain = true;
         }
 
@@ -172,7 +181,8 @@ namespace witch
             {
                 if (!sd.parts || !sd.boneRows || sd.boneRows->empty()) { ++skinnedCount; continue; }
                 const std::vector<XMFLOAT4>& rows = *sd.boneRows;
-                std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geoms;
+                std::vector<D3D12_RAYTRACING_GEOMETRY_DESC>& geoms = m_geomScratch;   // 프레임마다 새로 잡지 않는다
+                geoms.clear();
                 for (const ModelPart& part : *sd.parts)
                 {
                     const CpuSkin* cs = part.mesh < m_cpuSkin.size() ? m_cpuSkin[part.mesh].get() : nullptr;

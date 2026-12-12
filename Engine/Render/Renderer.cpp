@@ -394,6 +394,8 @@ namespace witch
                               const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor)
     {
         m_heightfield = &hf;
+        if (m_rt)
+            m_rtScene.InvalidateTerrain();   // 지형이 바뀌었다: 레이 트레이싱 쪽 지형도 다시 만든다
         const size_t texels = size_t(hf.Width()) * hf.Height();
         if (waterLevel.size() != texels || groundColor.size() != texels)
             throw std::runtime_error("SetTerrain: water/ground map size must match the heightmap");
