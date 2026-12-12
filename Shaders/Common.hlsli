@@ -381,6 +381,9 @@ PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool unde
     float3 V = normalize(gFrame.cameraPos - wp);
     float ndl = saturate(dot(N, -gFrame.sunDir));
     float S = gFrame.sunIntensity;
+    // 직사광이 없는 동안(해가 지고 달이 뜨는 사이)에는 모든 곳이 그림자 속이다.
+    // 빛의 방향이 해 → 달로 넘어가는 순간이 이때라, 드리운 그림자가 한 번에 자리를 옮기는 것이 보이지 않는다.
+    sh *= gFrame.directLight;
 
     // 단계 가중치
     float soft = max(m.bandSoftness, 0.05);

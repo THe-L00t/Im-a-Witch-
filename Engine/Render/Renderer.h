@@ -35,6 +35,8 @@ namespace witch
         DirectX::XMFLOAT3 shadeColor{ 1, 1, 1 };     // 그늘 쪽 곱
         DirectX::XMFLOAT3 skyTop{ 0.24f, 0.38f, 0.72f }, skyMid{ 0.6f, 0.69f, 0.85f }, skyBottom{ 0.88f, 0.78f, 0.68f };
         float             dayFactor = 1.0f;
+        float             directLight = 1.0f;        // 직사광(해·달)이 있는 정도. 해가 지고 달이 뜨는 사이에 0 → 그동안 드리운 그림자가 사라진다
+        float             starlight = 0.0f;          // 별이 보이는 정도 (0 낮 ~ 1 밤)
         // 회화풍 툰: 환경광은 색을 가진 빛 (세기 포함). 위를 보는 면 = 하늘빛, 아래를 보는 면 = 지면에서 되비친 빛.
         DirectX::XMFLOAT3 ambientSky{ 0.688f, 0.728f, 0.80f };      // (0.86, 0.91, 1.00) × 0.80
         DirectX::XMFLOAT3 ambientGround{ 0.55f, 0.506f, 0.44f };    // (1.00, 0.92, 0.80) × 0.55
@@ -105,6 +107,7 @@ namespace witch
         float    edgeLight = 1.0f;       // 볼록한 모서리에 긋는 빛 (0 = 없음)
         float    handLine = 1.0f;        // 손 선: 외곽선 굵기를 흔들고 빛 받는 쪽을 가늘게 (0 = 고른 굵기)
         float    skyPaint = 1.0f;        // 하늘의 붓 자국과 구름 (0 = 그라데이션만)
+        float    starStrength = 1.0f;    // 밤하늘 별의 세기 (0 = 끔). 언제 보이는지는 Lighting.starlight가 정한다
         float    sunSoftDeg = 0.3f;      // 해의 겉보기 반지름(도): 클수록 드리운 그림자의 가장자리가 넓게 번진다.
                                          // 1.2°에서는 잎 그림자가 형체 없이 번졌다 → 모양이 읽히는 0.3°로
         float    bounceStrength = 0.35f; // 지면에서 되비친 빛의 세기

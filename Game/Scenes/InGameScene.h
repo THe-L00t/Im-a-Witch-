@@ -1,10 +1,13 @@
 // InGameScene.h — 인게임 씬. 지금은 엔진 바탕 확인용: 시험 세계를 디오라마 큐브로 보며 주인공 대역이 걷고 채집·대화 동작을 한다.
 //
+// 밤낮: GameClock이 시각을 흘리고 그 시각의 조명(해·달·환경광·하늘)을 정한다. 키: T 빨리 감기(×60), [ ] 한 시간 뒤로/앞으로.
+//
 // 세계와 주인공은 처음 들어올 때 한 번 만든다 (Load). 다른 씬에 다녀와도 다시 만들지 않고,
 // 그동안 게임 시계와 동작은 멈춰 있다 (이 씬의 OnUpdate가 불리지 않으므로).
 //
 // 자동 확인용 실행 인자:
 //   --time 10.7 --yaw-step 7 --pos 0.35,-0.55 --pitch 35 --distance 21 --fov 28.4 --lock-cube 0,0
+//   --time-speed 240 (시간 흐름 배율: 240이면 하루가 2.5초)
 //   --yaw-deg 20 --target-height 1.0 --look 0.5,0.2 (근접 캡처)
 //   --anim idle|walk|gather|talk --anim-time 0.9 (그 자세로 멈춤)
 //   --beams 0.8 (빛 기둥 세기 고정. 없으면 숲 연출대로)
@@ -49,7 +52,8 @@ namespace witch
         DioramaCube   m_cube;
         DioramaCamera m_camera;
         GameClock     m_clock;
-        float         m_timeSpeed = 1.0f;
+        float         m_timeSpeed = 1.0f;      // 시간 흐름 배율 (T로 ×60, --time-speed)
+        DayPhase      m_phase = DayPhase::Day; // 지난 프레임의 단계 (바뀌는 순간을 알려고)
         double        m_time = 0.0;            // 이 씬에서 흐른 시간 (초). 바람·붓결 같은 움직임의 기준
         bool          m_lockCube = false;
         float         m_forestMood = 0.0f;     // 0 = 트인 곳, 1 = 숲 안 (조명 연출·빛 기둥)

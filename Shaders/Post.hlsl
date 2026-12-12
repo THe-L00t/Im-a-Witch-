@@ -51,19 +51,42 @@ float SkyStroke(float2 p)
     return Hash21(id + 3.7);
 }
 
+// 밤하늘의 별. 하늘은 배경 그림이라 별도 화면에 고정한다 (카메라가 돌아도 그대로).
+// 화면을 칸으로 나누고 칸마다 별이 하나 있거나 없다. 지평선 쪽(화면 아래)에는 두지 않고, 천천히 깜박인다.
+// q = 화면 높이를 1로 본 좌표, y = 0 아래 ~ 1 위.
+float3 Stars(float2 q, float y)
+{
+    if (gFrame.starStrength <= 0)
+        return 0;
+    const float cells = 30.0;                           // 화면 높이를 30칸으로
+    const float2 g = q * cells;
+    const float2 id = floor(g);
+    const float pick = Hash21(id + 71.3);
+    if (pick > 0.22)                                    // 칸의 22%에만 별
+        return 0;
+    const float2 center = 0.15 + 0.7 * float2(Hash21(id + 5.1), Hash21(id + 9.7));
+    const float radius = lerp(0.9, 1.9, Hash21(id + 13.9)) * cells / 900.0;   // 반지름: 화면 높이 900픽셀에서 0.9~1.9픽셀
+    const float d = length(frac(g) - center);
+    const float twinkle = 0.75 + 0.25 * sin(gFrame.time * lerp(0.6, 1.8, Hash21(id + 23.3)) + pick * 400.0);
+    const float bright = lerp(0.25, 0.8, Hash21(id + 31.7));
+    const float3 tint = lerp(float3(0.80, 0.88, 1.0), float3(1.0, 0.93, 0.82), Hash21(id + 41.1));   // 푸른 별 ~ 누런 별
+    return tint * (smoothstep(radius, radius * 0.35, d) * bright * twinkle * gFrame.starStrength * smoothstep(0.30, 0.62, y));
+}
+
 // 하늘. 아케인풍 칠(gFrame.skyPaint)이 켜져 있으면 넓은 붓으로 칠한 띠와 구름을 얹는다.
 // 아케인의 배경은 그림이다 (조사 문서 §2.8). 하늘은 배경 그림이므로 화면에 고정한다 — 카메라가 돌아도 그대로다.
 // 색은 전부 하늘 그라데이션의 세 색에서 만든다 → 해질녘·밤에도 따라 바뀐다.
 float3 Sky(float2 uv)
 {
     float y = 1.0 - uv.y;   // 0 아래, 1 위 (목업 world: Window Y 램프 0 / 0.45 / 1)
-    if (gFrame.skyPaint <= 0)
-        return SkyGradient(y);
     const float2 q = float2(uv.x * gFrame.viewportSize.x / gFrame.viewportSize.y, y);
+    if (gFrame.skyPaint <= 0)
+        return SkyGradient(y) + Stars(q, y);
     // 붓 자국: 칸마다 그라데이션의 위치를 조금 어긋나게 읽는다 → 색이 띠 모양의 면으로 끊긴다
     float2 sp = q * float2(2.4, 9.0);
     sp += 0.35 * (float2(ValueNoise(sp * 0.9 + 3.1), ValueNoise(sp * 0.9 + 17.3)) - 0.5);
     float3 c = SkyGradient(y + (SkyStroke(sp) - 0.5) * 0.09 * gFrame.skyPaint);
+    c += Stars(q, y);   // 구름보다 먼저: 구름이 별을 가린다
     // 구름: 큰 덩어리 몇 개. 가장자리는 또렷하게, 위쪽은 밝고 아래쪽은 하늘색 그늘
     const float3 cp = float3(q * float2(1.3, 2.6) + float2(0.37, 0.11), 0.37);
     const float n = Fbm3(cp, 4);

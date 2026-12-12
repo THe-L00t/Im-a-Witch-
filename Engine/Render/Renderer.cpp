@@ -756,7 +756,7 @@ namespace witch
         XMFLOAT4X4 p;
         XMStoreFloat4x4(&p, proj);
         fc.pixelScale = 2.0f / (p._22 * float(m_height));   // _22 = 1 / tan(fovY/2)
-        fc.beamStrength = s.beamStrength;
+        fc.beamStrength = s.beamStrength * L.directLight;   // 직사광이 없으면 빛 기둥도 없다
         fc.outlineCrease = s.outlineCrease ? 1u : 0u;
         fc.bandT1 = s.bandT1;
         fc.bandT2Scale = s.bandT2Scale;
@@ -770,6 +770,8 @@ namespace witch
         fc.edgeLight = s.edgeLight;
         fc.handLine = s.handLine;
         fc.skyPaint = s.skyPaint;
+        fc.directLight = L.directLight;
+        fc.starStrength = s.starStrength * L.starlight;
         fc.sunSoftTan = std::tan(XMConvertToRadians(s.sunSoftDeg));
         fc.bounceStrength = s.bounceStrength;
         fc.bleedStrength = s.bleedStrength;
@@ -876,7 +878,7 @@ namespace witch
     void Renderer::PassBeams(ID3D12GraphicsCommandList* cl, FrameContext& f)
     {
         uint64_t beamOffset = 0;
-        const uint32_t beamVerts = settings.beamStrength > 0.01f ? m_shafts.BuildVertices(*m_device, beamOffset) : 0;
+        const uint32_t beamVerts = f.constants.beamStrength > 0.01f ? m_shafts.BuildVertices(*m_device, beamOffset) : 0;
         if (beamVerts == 0)
             return;
         const D3D12_RESOURCE_STATES readDepth = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_DEPTH_READ;

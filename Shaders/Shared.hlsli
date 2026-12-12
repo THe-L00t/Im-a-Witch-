@@ -124,6 +124,9 @@ struct FrameConstants
     // 아케인풍 칠 (기술/아케인풍_렌더링_조사.md §5). 넷 다 0이면 이전 회화풍 그대로다.
     float  strokeStrength; float edgeLight;      // 붓 면·덧칠 색의 세기 (재질 strokeAmount에 곱함) / 볼록한 모서리에 긋는 빛의 세기
     float  handLine;       float skyPaint;       // 손 선 (굵기를 흔들고 빛 쪽을 가늘게) / 하늘의 붓 자국과 구름
+    // 밤낮 (Game/GameClock)
+    float  directLight;    float starStrength;   // 직사광(해·달)이 있는 정도: 해가 지고 달이 뜨는 사이에 0 / 밤하늘 별의 세기 (낮 0)
+    float2 framePad;
 };
 
 struct DrawConstants

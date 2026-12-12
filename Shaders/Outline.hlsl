@@ -53,7 +53,7 @@ float LineWobble(float3 P)
 float SunLit(int2 q, float3 N)   // 그 픽셀이 햇빛을 받는 정도 (0 그늘 ~ 1)
 {
     Texture2D<float4> vis = ResourceDescriptorHeap[gFrame.visIndex];
-    return saturate(dot(N, -gFrame.sunDir)) * vis.Load(int3(q, 0)).r;
+    return saturate(dot(N, -gFrame.sunDir)) * vis.Load(int3(q, 0)).r * gFrame.directLight;   // 직사광이 없으면 빛 받는 쪽도 없다
 }
 float LineThin(float lit)
 {

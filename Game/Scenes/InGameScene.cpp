@@ -101,6 +101,8 @@ namespace witch
     void InGameScene::ApplyArguments()
     {
         m_clock.SetHour(float(CommandLine::GetNumber(L"--time", 10.7)));
+        m_timeSpeed = float(CommandLine::GetNumber(L"--time-speed", m_timeSpeed));   // 시간 흐름 배율 (밤낮 한 바퀴를 빨리 볼 때)
+        m_phase = m_clock.Phase();
         m_camera.SetYawStep(int(CommandLine::GetNumber(L"--yaw-step", 7)));
         m_camera.pitchDeg = float(CommandLine::GetNumber(L"--pitch", m_camera.pitchDeg));
         m_camera.distance = float(CommandLine::GetNumber(L"--distance", m_camera.distance));
@@ -171,9 +173,20 @@ namespace witch
 
     void InGameScene::UpdateClock(const Input& in, float dt)
     {
-        // 시간: T = 빨리 감기(×60) 켜고 끄기
+        // 시간: T = 빨리 감기(×60) 켜고 끄기, [ ] = 한 시간 뒤로 / 앞으로 (밤낮 확인용)
         if (in.WasPressed('T')) m_timeSpeed = m_timeSpeed > 1.0f ? 1.0f : 60.0f;
+        if (in.WasPressed(VK_OEM_4)) m_clock.AddHours(-1.0f);
+        if (in.WasPressed(VK_OEM_6)) m_clock.AddHours(+1.0f);
         m_clock.Advance(dt, m_timeSpeed);
+
+        // 단계가 바뀌면 기록한다 (새벽 → 낮 → 해질녘 → 밤). 밤 생태·기상·수면 같은 규칙이 붙을 자리.
+        const DayPhase phase = m_clock.Phase();
+        if (phase != m_phase)
+        {
+            m_phase = phase;
+            const float h = m_clock.Hour();
+            LogLine(L"[clock] %d일차 %02d:%02d %s", m_clock.Day() + 1, int(h), int((h - int(h)) * 60.0f), DayPhaseName(phase));
+        }
     }
 
     void InGameScene::UpdatePlayer(const Input& in, float dt)
@@ -297,9 +310,12 @@ namespace witch
         const RenderStats& s = m_lastStats;
         const float h = m_clock.Hour();
         const wchar_t* act = m_action == Action::Gather ? L"채집" : m_action == Action::Talk ? L"대화" : L"";
-        wchar_t buf[256];
-        swprintf_s(buf, L"|  %d일차 %02d:%02d%s  %s |  인스턴스 %u · 그리기 %u · 삼각형 %llu  |  G 채집 · C 대화",
-                   m_clock.Day() + 1, int(h), int((h - int(h)) * 60.0f), m_timeSpeed > 1.0f ? L" ×60" : L"", act,
+        wchar_t buf[320];
+        wchar_t speed[32] = L"";
+        if (m_timeSpeed != 1.0f)
+            swprintf_s(speed, L" ×%.0f", m_timeSpeed);
+        swprintf_s(buf, L"|  %d일차 %02d:%02d %s%s  %s |  인스턴스 %u · 그리기 %u · 삼각형 %llu  |  G 채집 · C 대화 · T 빨리 감기 · [ ] 시각",
+                   m_clock.Day() + 1, int(h), int((h - int(h)) * 60.0f), DayPhaseName(m_clock.Phase()), speed, act,
                    s.visibleInstances, s.drawCalls, static_cast<unsigned long long>(s.triangles));
         return buf;
     }

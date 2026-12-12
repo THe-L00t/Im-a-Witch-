@@ -9,6 +9,7 @@ namespace witch
 {
     namespace
     {
+        // a에서 0, b에서 1 (a > b여도 된다)
         float Smooth(float a, float b, float x)
         {
             float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
@@ -18,11 +19,32 @@ namespace witch
         {
             return { a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t };
         }
+        // 밤 → (낮 ↔ 노을) 세 색 섞기
+        XMFLOAT3 Mix3(const XMFLOAT3& night, const XMFLOAT3& dayColor, const XMFLOAT3& glow, float day, float glowAmount)
+        {
+            return Lerp(night, Lerp(dayColor, glow, glowAmount), day);
+        }
+    }
+
+    const wchar_t* DayPhaseName(DayPhase phase)
+    {
+        switch (phase)
+        {
+        case DayPhase::Dawn: return L"새벽";
+        case DayPhase::Day:  return L"낮";
+        case DayPhase::Dusk: return L"해질녘";
+        default:             return L"밤";
+        }
     }
 
     void GameClock::SetHour(float hour)
     {
         m_totalHours = std::floor(m_totalHours / 24.0) * 24.0 + std::fmod(std::max(hour, 0.0f), 24.0f);
+    }
+
+    void GameClock::AddHours(float hours)
+    {
+        m_totalHours = std::max(m_totalHours + double(hours), 0.0);
     }
 
     void GameClock::Advance(float realSeconds, float speed)
@@ -33,55 +55,84 @@ namespace witch
     float GameClock::Hour() const { return float(std::fmod(m_totalHours, 24.0)); }
     int   GameClock::Day() const  { return int(m_totalHours / 24.0); }
 
+    DayPhase GameClock::Phase() const
+    {
+        const DayNightTuning& k = tuning;
+        const float h = Hour();
+        if (h >= k.sunriseHour - k.dimHours && h < k.sunriseHour + k.glowHours) return DayPhase::Dawn;
+        if (h >= k.sunriseHour + k.glowHours && h < k.sunsetHour - k.glowHours) return DayPhase::Day;
+        if (h >= k.sunsetHour - k.glowHours && h < k.sunsetHour + k.dimHours)   return DayPhase::Dusk;
+        return DayPhase::Night;
+    }
+
+    void GameClock::Bodies(XMFLOAT3& toSun, XMFLOAT3& toMoon) const
+    {
+        const DayNightTuning& k = tuning;
+        const float h = Hour();
+        // t: 0 = 해돋이, 1 = 해넘이, 1~2 = 밤 (2 = 다음 해돋이)
+        const float dayLen = k.sunsetHour - k.sunriseHour, nightLen = 24.0f - dayLen;
+        const float t = (h >= k.sunriseHour && h < k.sunsetHour)
+                      ? (h - k.sunriseHour) / dayLen
+                      : 1.0f + (h >= k.sunsetHour ? h - k.sunsetHour : h + 24.0f - k.sunsetHour) / nightLen;
+        // 해: 동(+x)에서 떠 한낮에 북(+z) 하늘 가장 높은 곳, 서(-x)로 진다. 밤에는 같은 원을 따라 지평선 아래를 돈다.
+        const float az = t * XM_PI;
+        const float elev = XMConvertToRadians(k.sunPeakDeg) * std::sin(t * XM_PI);
+        XMStoreFloat3(&toSun, XMVector3Normalize(XMVectorSet(std::cos(az) * std::cos(elev), std::sin(elev), std::sin(az) * std::cos(elev), 0)));
+        // 달: 해보다 반 바퀴 늦게 같은 길로
+        const float tm = t - 1.0f;
+        const float mElev = XMConvertToRadians(k.moonPeakDeg) * std::sin(tm * XM_PI);
+        XMStoreFloat3(&toMoon, XMVector3Normalize(XMVectorSet(std::cos(tm * XM_PI) * std::cos(mElev), std::fabs(std::sin(mElev)) + k.moonLift,
+                                                              std::sin(tm * XM_PI) * std::cos(mElev), 0)));
+    }
+
+    float GameClock::SunHeight() const
+    {
+        XMFLOAT3 toSun, toMoon;
+        Bodies(toSun, toMoon);
+        return toSun.y;
+    }
+
     Lighting GameClock::ComputeLighting() const
     {
-        const float h = Hour();
-        // 해 길: 6시 동(+x)에서 떠 정오에 북(+z) 하늘 최고 48°, 18시 서(-x).
-        // 10시 40분 무렵 = 셰이딩목업 s1의 해 (앙각 45°, 북북동에서 비춤).
-        const float t = (h - 6.0f) / 12.0f;                        // 0..1 낮
-        const float az = t * XM_PI;
-        const float elevRad = XMConvertToRadians(48.0f) * std::sin(t * XM_PI);
+        const DayNightTuning& k = tuning;
         XMFLOAT3 toSun, toMoon;
-        XMStoreFloat3(&toSun, XMVector3Normalize(XMVectorSet(std::cos(az) * std::cos(elevRad), std::sin(elevRad), std::sin(az) * std::cos(elevRad), 0)));
-        const float tm = t - 1.0f;                                 // 밤: 달이 같은 길로
-        const float mElev = XMConvertToRadians(40.0f) * std::sin(tm * XM_PI);
-        XMStoreFloat3(&toMoon, XMVector3Normalize(XMVectorSet(std::cos(tm * XM_PI) * std::cos(mElev), std::fabs(std::sin(mElev)) + 0.15f,
-                                                              std::sin(tm * XM_PI) * std::cos(mElev), 0)));
-        const float elev = toSun.y;
-        const float day = Smooth(-0.06f, 0.14f, elev);
-        const float dusk = 1.0f - Smooth(0.05f, 0.35f, elev);      // 해가 낮을수록 1
+        Bodies(toSun, toMoon);
+        const float height = toSun.y;
+        const float day = Smooth(k.darkAt, k.brightAt, height);                 // 0 밤 ~ 1 낮
+        const float glow = 1.0f - Smooth(k.glowFullAt, k.glowFrom, height);     // 해가 낮을수록 1 (노을)
 
         Lighting L;
-        const bool sunUp = elev > -0.02f;
-        const XMFLOAT3 dir = sunUp ? toSun : toMoon;
-        L.lightDir = { -dir.x, -dir.y, -dir.z };
+        // 직사광: 해가 handoverAt보다 높으면 해, 낮으면 달. 넘어가는 곳에서 둘 다 0이다.
+        if (height > k.handoverAt)
+        {
+            const float ramp = Smooth(k.sunRampFrom, k.sunFullAt, height);
+            const float present = Smooth(k.handoverAt, 0.0f, height);           // 지평선 아래에서 사라진다
+            L.lightDir = { -toSun.x, -toSun.y, -toSun.z };
+            L.lightIntensity = (k.sunIntensity * ramp + k.sunLowIntensity * (1 - ramp)) * present;
+            L.directLight = present;
+        }
+        else
+        {
+            const float present = Smooth(k.handoverAt, k.moonFullAt, height);   // 해가 더 내려갈수록 올라온다
+            L.lightDir = { -toMoon.x, -toMoon.y, -toMoon.z };
+            L.lightIntensity = k.moonIntensity * present;
+            L.directLight = present;
+        }
 
-        // 빛값 = intensity × ndl × 그림자 + ambient, 경계 0.40 (lib4.py toon)
-        //   낮: 태양 4.3 / π × 휘도(1, 0.9, 0.76) ≈ 1.25, 환경광 0.38 × 휘도(#BCC9E6) ≈ 0.22 (scene stage())
-        L.lightIntensity = sunUp ? 1.25f * Smooth(-0.02f, 0.12f, elev) + 0.3f * (1 - Smooth(-0.02f, 0.12f, elev)) : 0.9f;
-        L.ambient = 0.22f * (0.6f + 0.4f * day);
-        L.litColor = Lerp({ 0.62f, 0.70f, 0.98f }, Lerp({ 1.07f, 1.0f, 0.90f }, { 1.12f, 0.86f, 0.70f }, dusk * day), day);   // 낮 = 목업 LIT
-        L.shadeColor = Lerp({ 0.40f, 0.44f, 0.66f }, Lerp({ 1.0f, 1.0f, 1.0f }, { 0.92f, 0.84f, 0.92f }, dusk), day);
+        L.ambient = k.ambient * (k.ambientNightScale + (1.0f - k.ambientNightScale) * day);
+        L.litColor = Mix3(k.litNight, k.litDay, k.litGlow, day, glow * day);
+        L.shadeColor = Mix3(k.shadeNight, k.shadeDay, k.shadeGlow, day, glow);
 
-        // 환경광 (회화풍 툰): 위를 보는 면은 하늘빛(차가움), 아래를 보는 면은 지면에서 되비친 빛(따뜻함).
-        //   낮: 하늘 (0.86, 0.91, 1.00) × 0.80, 지면 (1.00, 0.92, 0.80) × 0.55. 해질녘: 하늘이 모브로, 지면이 주황으로.
-        //   색은 옅게 둔다 (진하면 그늘의 빨강이 분홍으로 뜬다). 차가운 그늘은 재질의 색상 이동이 맡는다.
-        //   밤은 shadeColor가 곱해져 어둡고 푸르게 된다. 해가 없으면 지면에서 되비치는 빛도 줄인다.
-        L.ambientSky = Lerp({ 0.688f, 0.728f, 0.80f }, { 0.72f, 0.64f, 0.70f }, dusk * day);
-        L.ambientGround = Lerp({ 0.55f, 0.506f, 0.44f }, { 0.54f, 0.43f, 0.34f }, dusk * day);
-        const float bounce = 0.4f + 0.6f * day;
+        L.ambientSky = Lerp(k.ambientSkyDay, k.ambientSkyGlow, glow * day);
+        L.ambientGround = Lerp(k.ambientGroundDay, k.ambientGroundGlow, glow * day);
+        const float bounce = k.groundBounceNight + (1.0f - k.groundBounceNight) * day;
         L.ambientGround = { L.ambientGround.x * bounce, L.ambientGround.y * bounce, L.ambientGround.z * bounce };
 
-        // 하늘: 낮 = 목업 world 램프(아래 #F1E4D6, 0.45 #CCD8EE, 위 #86A6DC). 황혼·밤 = 기획안 7.1 팔레트
-        // 낮 하늘은 팔레트 색: 아래 = 고서 양피지 #E3CDB8, 가운데 = 맑은 하늘과 안개 하늘 사이 #AABADA, 위 = 맑은 하늘 #91B2F7
-        // (이전: 목업 world 램프 #F1E4D6 / #CCD8EE / #86A6DC)
-        const XMFLOAT3 dayB = SrgbToLinear(0xE3CDB8), dayM = SrgbToLinear(0xAABADA), dayT = SrgbToLinear(0x91B2F7);
-        const XMFLOAT3 duskB = SrgbToLinear(0xE7B79A), duskM = SrgbToLinear(0xB89A9E), duskT = SrgbToLinear(0x947B7B);   // 황혼 모브
-        const XMFLOAT3 nightB = SrgbToLinear(0x4A4F72), nightM = SrgbToLinear(0x3A4268), nightT = SrgbToLinear(0x31395D); // 달밤 남색
-        L.skyBottom = Lerp(nightB, Lerp(dayB, duskB, dusk), day);
-        L.skyMid = Lerp(nightM, Lerp(dayM, duskM, dusk), day);
-        L.skyTop = Lerp(nightT, Lerp(dayT, duskT, dusk), day);
+        XMFLOAT3* sky[3] = { &L.skyBottom, &L.skyMid, &L.skyTop };
+        for (int i = 0; i < 3; ++i)
+            *sky[i] = Mix3(SrgbToLinear(k.skyNight[i]), SrgbToLinear(k.skyDay[i]), SrgbToLinear(k.skyGlow[i]), day, glow);
         L.dayFactor = day;
+        L.starlight = 1.0f - Smooth(0.0f, std::max(k.starsUntilDay, 1e-3f), day);
         return L;
     }
 }

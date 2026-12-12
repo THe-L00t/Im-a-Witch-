@@ -69,6 +69,7 @@ namespace witch
         s.edgeLight = float(CommandLine::GetNumber(L"--edge-light", s.edgeLight));
         s.handLine = float(CommandLine::GetNumber(L"--hand-line", s.handLine));
         s.skyPaint = float(CommandLine::GetNumber(L"--sky-paint", s.skyPaint));
+        s.starStrength = float(CommandLine::GetNumber(L"--stars", s.starStrength));
         s.bounceStrength = float(CommandLine::GetNumber(L"--bounce", s.bounceStrength));
         s.bleedStrength = float(CommandLine::GetNumber(L"--bleed", s.bleedStrength));
     }
