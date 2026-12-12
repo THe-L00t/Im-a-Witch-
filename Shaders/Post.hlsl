@@ -149,11 +149,12 @@ float4 PSFinal(PVOut i) : SV_Target
 {
     if (gFrame.debugView >= 1 && gFrame.debugView <= 3)
     {
-        float2 v = Tex(gFrame.visIndex).Load(int3(i.pos.xy, 0)).rg;
+        float2 v = Tex(gFrame.visIndex).Load(int3(i.uv * gFrame.viewportSize, 0)).rg;
         float d = gFrame.debugView == 1 ? v.g : gFrame.debugView == 2 ? Ramp(0.52, 0.42, v.g) : v.r;
         return float4(d.xxx, 1);
     }
-    float3 a = Tex(gFrame.displayIndex).Load(int3(i.pos.xy, 0)).rgb;
+    // 화면 좌표가 아니라 UV로 읽는다: 내부 렌더 해상도가 화면보다 작으면(품질 단계) 여기서 늘어난다. 같은 크기면 픽셀 그대로다.
+    float3 a = Tex(gFrame.displayIndex).SampleLevel(gLinearClamp, i.uv, 0).rgb;
     float lum = (a.r + a.g + a.b) / 3.0;
     a += Tex(gFrame.bloomIndex).SampleLevel(gLinearClamp, i.uv, 0).rgb * 0.3;
     a = a * (1 - lum) * float3(0.97, 0.95, 1.05) + a * lum * float3(1.05, 1.01, 0.93);   // 분할톤

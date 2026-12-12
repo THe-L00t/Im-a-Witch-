@@ -94,8 +94,8 @@ namespace witch
         if (m_rt)
             m_rtScene.Initialize(device, m_meshPool);
         m_shafts.Initialize(device);
-        m_width = device.Width();
-        m_height = device.Height();
+        m_outWidth = m_width = device.Width();
+        m_outHeight = m_height = device.Height();
         CreateTargets();
         LogLine(L"[render] 초기화 완료");
     }
@@ -361,12 +361,79 @@ namespace witch
 
     void Renderer::Resize(uint32_t width, uint32_t height)
     {
-        if (width == 0 || height == 0 || (width == m_width && height == m_height))
+        if (width == 0 || height == 0 || (width == m_outWidth && height == m_outHeight))
+            return;
+        m_outWidth = width;
+        m_outHeight = height;
+        ApplyRenderSize();
+    }
+
+    // ────────────────────────────────────────────────────────────── 품질 단계 (목표 프레임 지키기)
+    // 단계가 내려갈수록 가볍다. 먼저 AO 레이를 줄이고 (그림이 가장 덜 달라진다), 그다음 내부 해상도를 낮춘다.
+    // 잰 값 (2026-12-12, RTX 4070 노트북, FHD): 0단계 12.9ms, 1단계 9.7ms, 2단계 8.2ms. 3~5단계는 기술/프레임워크_보고서.md.
+    namespace
+    {
+        struct QualityTier { float scale; uint32_t aoRays; };
+        const QualityTier kQuality[] = { { 1.00f, 16 }, { 1.00f, 8 }, { 1.00f, 4 }, { 0.85f, 4 }, { 0.75f, 3 }, { 0.67f, 2 } };
+        constexpr int kQualityCount = int(std::size(kQuality));
+    }
+
+    void Renderer::ApplyRenderSize()
+    {
+        const float scale = kQuality[m_quality].scale;
+        const uint32_t w = std::max(64u, uint32_t(float(m_outWidth) * scale + 0.5f)), h = std::max(64u, uint32_t(float(m_outHeight) * scale + 0.5f));
+        if (w == m_width && h == m_height)
             return;
         ReleaseTargets();
-        m_width = width;
-        m_height = height;
+        m_width = w;
+        m_height = h;
         CreateTargets();
+    }
+
+    void Renderer::UpdateQuality()
+    {
+        const double now = NowMs();
+        const double dt = m_lastRenderMs > 0.0 ? now - m_lastRenderMs : 0.0;
+        m_lastRenderMs = now;
+        int level = m_quality;
+        if (settings.qualityLevel >= 0)
+            level = std::min(settings.qualityLevel, kQualityCount - 1);
+        else if (settings.targetFrameMs > 0.0f && dt > 0.0 && dt < 250.0)   // 250ms 넘는 프레임(불러오기, 창 옮기기)은 세지 않는다
+        {
+            const double target = settings.targetFrameMs;
+            if (m_settleFrames > 0)
+            {
+                --m_settleFrames;       // 시작 직후·단계를 바꾼 직후에는 프레임 시간이 튄다
+                m_frameEma = dt;
+            }
+            else
+            {
+                m_frameEma += (dt - m_frameEma) * 0.1;
+                m_overFrames = m_frameEma > target * 1.06 ? m_overFrames + 1 : 0;
+                if (m_overFrames >= 20 && level < kQualityCount - 1)
+                {
+                    ++level;
+                    if (now - m_lastRaiseMs < 30000.0)   // 올리자마자 다시 내려왔다 → 다음에는 더 오래 기다렸다가 올려 본다
+                        m_raiseWaitMs = std::min(m_raiseWaitMs * 2.0, 1800000.0);
+                }
+                else if (level > 0 && m_frameEma <= target * 1.02 &&
+                         now - m_lastQualityChangeMs > (m_frameEma < target * 0.75 ? 10000.0 : m_raiseWaitMs))
+                {
+                    --level;            // 여유가 뚜렷하면 10초 뒤, 아니면 한참 뒤에 한 칸 올려 본다
+                    m_lastRaiseMs = now;
+                }
+            }
+        }
+        if (level != m_quality)
+        {
+            LogLine(L"[render] 품질 단계 %d → %d (평균 프레임 %.1f ms, 목표 %.1f ms) — AO 레이 %u개, 내부 해상도 %.0f%%",
+                    m_quality, level, m_frameEma, settings.targetFrameMs, std::min(settings.aoRays, kQuality[level].aoRays), kQuality[level].scale * 100.0f);
+            m_quality = level;
+            m_settleFrames = 60;
+            m_overFrames = 0;
+            m_lastQualityChangeMs = now;
+        }
+        ApplyRenderSize();
     }
 
     // ────────────────────────────────────────────────────────────── 등록
@@ -779,7 +846,7 @@ namespace witch
         f.rayTraced = m_rt && s.useRayTracing;
         fc.tlasIndex = m_rt ? m_rtScene.TlasSrv() : 0;
         fc.rayTracing = f.rayTraced ? 1u : 0u;
-        fc.aoRays = s.aoRays;
+        fc.aoRays = std::min(s.aoRays, kQuality[m_quality].aoRays);
         fc.groundMaterial = m_matGround;
         fc.sectionMaterial = m_matSection;
         fc.waterMaterial = m_matWater;
@@ -946,7 +1013,7 @@ namespace witch
         f.depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_device->BackBufferRtv();
         cl->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-        SetViewport(cl, m_width, m_height);
+        SetViewport(cl, m_outWidth, m_outHeight);   // 마무리 패스만 화면 크기 (내부 해상도가 작으면 늘려 그린다)
         gpu::DrawConstants dc{};
         cl->SetGraphicsRoot32BitConstants(0, sizeof(dc) / 4, &dc, 0);
         cl->SetPipelineState(m_psoFinal.Get());
@@ -956,8 +1023,12 @@ namespace witch
 
     void Renderer::Render(ID3D12GraphicsCommandList* cl, const SceneView& view)
     {
+        UpdateQuality();   // 목표 프레임에 맞춰 품질 단계를 고른다 (렌더 타깃을 다시 만들 수 있으므로 맨 먼저)
         const double t0 = NowMs();
         m_stats = {};
+        m_stats.quality = m_quality;
+        m_stats.renderWidth = m_width;
+        m_stats.renderHeight = m_height;
         BuildBatches(view);
         m_stats.cpuBatchMs = float(NowMs() - t0);
 

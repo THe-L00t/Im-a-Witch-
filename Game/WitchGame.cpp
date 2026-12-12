@@ -72,6 +72,10 @@ namespace witch
         s.starStrength = float(CommandLine::GetNumber(L"--stars", s.starStrength));
         s.bounceStrength = float(CommandLine::GetNumber(L"--bounce", s.bounceStrength));
         s.bleedStrength = float(CommandLine::GetNumber(L"--bleed", s.bleedStrength));
+        // 목표 프레임과 품질 단계 (확인용): --target-fps 0 = 자동 조절 끔, --quality N = 그 단계로 고정
+        const double fps = CommandLine::GetNumber(L"--target-fps", 60.0);
+        s.targetFrameMs = fps > 0.0 ? float(1000.0 / fps) : 0.0f;
+        s.qualityLevel = int(CommandLine::GetNumber(L"--quality", -1));
     }
 
     void WitchGame::OnUpdate(float dt)

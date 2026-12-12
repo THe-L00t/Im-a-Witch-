@@ -77,6 +77,8 @@ namespace witch
         uint64_t triangles = 0;
         float    cpuBatchMs = 0.0f;    // 보이는 인스턴스를 모아 묶는 데 든 CPU 시간
         float    cpuRecordMs = 0.0f;   // 한 프레임 명령을 기록하는 데 든 CPU 시간 (묶기 포함)
+        int      quality = 0;          // 이번 프레임의 품질 단계 (0 = 가장 좋음)
+        uint32_t renderWidth = 0, renderHeight = 0;   // 내부 렌더 해상도
     };
 
     // 렌더러 조절값. 렌더러 본체(자원·패스)와 섞이지 않게 한데 모았다.
@@ -109,6 +111,11 @@ namespace witch
         float    handLine = 1.0f;        // 손 선: 외곽선 굵기를 흔들고 빛 받는 쪽을 가늘게 (0 = 고른 굵기)
         float    skyPaint = 1.0f;        // 하늘의 붓 자국과 구름 (0 = 그라데이션만)
         float    starStrength = 1.0f;    // 밤하늘 별의 세기 (0 = 끔). 언제 보이는지는 Lighting.starlight가 정한다
+        // 목표 프레임 지키기 (사용자 지시 2026-12-12: FHD, RTX 20 계열 이상에서 60프레임 — 기획안 11.3 C2·C3).
+        //   프레임 시간이 목표를 넘으면 품질 단계를 한 칸씩 낮춘다: AO 레이 수를 줄이고, 그래도 넘으면 내부 렌더 해상도를 낮춘다
+        //   (화면 크기로 늘려 그린다). 여유가 생기면 다시 올린다. 단계 표는 Renderer.cpp kQuality.
+        float    targetFrameMs = 1000.0f / 60.0f;   // 0 = 자동 조절 끔
+        int      qualityLevel = -1;      // -1 = 자동. 0 이상 = 그 단계로 고정 (0 = 가장 좋음)
         float    sunSoftDeg = 0.3f;      // 해의 겉보기 반지름(도): 클수록 드리운 그림자의 가장자리가 넓게 번진다.
                                          // 1.2°에서는 잎 그림자가 형체 없이 번졌다 → 모양이 읽히는 0.3°로
         float    bounceStrength = 0.35f; // 지면에서 되비친 빛의 세기
@@ -227,7 +234,14 @@ namespace witch
         ComPtr<ID3D12Resource> m_depth, m_shadow;
         D3D12_CPU_DESCRIPTOR_HANDLE m_depthDsv{}, m_depthDsvReadOnly{}, m_shadowDsv{};
         uint32_t m_depthSrv = 0xFFFFFFFF, m_shadowSrv = 0xFFFFFFFF;
-        uint32_t m_width = 0, m_height = 0;
+        uint32_t m_width = 0, m_height = 0;           // 내부 렌더 해상도 (품질 단계에 따라 화면보다 작을 수 있다)
+        uint32_t m_outWidth = 0, m_outHeight = 0;     // 화면(백버퍼) 크기
+        // 품질 자동 조절
+        void UpdateQuality();
+        void ApplyRenderSize();
+        int    m_quality = 0;
+        double m_lastRenderMs = 0.0, m_frameEma = 0.0, m_lastQualityChangeMs = 0.0, m_lastRaiseMs = -1e12, m_raiseWaitMs = 300000.0;
+        int    m_overFrames = 0, m_settleFrames = 120;
 
         // 지형
         ComPtr<ID3D12Resource> m_heightTexture, m_waterTexture, m_groundTexture;
