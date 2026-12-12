@@ -78,14 +78,15 @@ namespace witch::rhi
         ComPtr<ID3D12Resource> CreateBufferInState(UINT64 size, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state);
         ComPtr<ID3D12Resource> CreateTexture2D(DXGI_FORMAT format, UINT width, UINT height,
                                                D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES initialState,
-                                               const D3D12_CLEAR_VALUE* clear = nullptr);
+                                               const D3D12_CLEAR_VALUE* clear = nullptr, UINT16 mipLevels = 1);
 
         // 정적 버퍼의 일부를 채운다. 다음 BeginFrame에서 복사되고, 그 프레임 안에서 readState로 읽을 수 있다.
         // (버퍼는 명령 목록이 끝나면 COMMON으로 돌아가고, 다음 프레임에 읽을 때 자동 승격된다.)
         void UploadBuffer(ID3D12Resource* dst, UINT64 dstOffset, const void* data, UINT64 size,
                           D3D12_RESOURCE_STATES readState);
-        // COPY_DEST 상태로 만든 2D 텍스처(밉 1개)를 채운 뒤 finalState로 바꾼다.
-        void UploadTexture2D(ID3D12Resource* dst, const void* data, UINT rowBytes, D3D12_RESOURCE_STATES finalState);
+        // COPY_DEST 상태로 만든 2D 텍스처의 밉 하나를 채운다. 텍스처는 그 프레임의 복사가 끝난 뒤 finalState로 바뀐다.
+        // 밉이 여러 개면 모든 밉을 같은 프레임 안에 넣어야 한다 (상태 전환이 자원 단위다).
+        void UploadTexture2D(ID3D12Resource* dst, const void* data, UINT rowBytes, D3D12_RESOURCE_STATES finalState, UINT mip = 0);
 
         void DeferRelease(ComPtr<ID3D12Resource> resource);
 
@@ -120,6 +121,7 @@ namespace witch::rhi
             UINT64                 size = 0;
             D3D12_RESOURCE_STATES  readState = D3D12_RESOURCE_STATE_COMMON;
             bool                   isTexture = false;
+        UINT                   subresource = 0;     // 텍스처: 밉 번호
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
         };
 

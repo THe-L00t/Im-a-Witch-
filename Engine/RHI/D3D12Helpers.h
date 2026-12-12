@@ -32,14 +32,14 @@ namespace witch::dx
     }
 
     inline D3D12_RESOURCE_DESC Tex2DDesc(DXGI_FORMAT format, UINT64 width, UINT height,
-                                         D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE)
+                                         D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE, UINT16 mipLevels = 1)
     {
         D3D12_RESOURCE_DESC d{};
         d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         d.Width = width;
         d.Height = height;
         d.DepthOrArraySize = 1;
-        d.MipLevels = 1;
+        d.MipLevels = mipLevels;
         d.Format = format;
         d.SampleDesc.Count = 1;
         d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;

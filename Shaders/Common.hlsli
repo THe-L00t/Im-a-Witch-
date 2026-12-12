@@ -12,6 +12,7 @@ SamplerState           gLinearWrap   : register(s0);
 SamplerState           gLinearClamp  : register(s1);
 SamplerState           gPointClamp   : register(s2);
 SamplerComparisonState gShadowSampler : register(s3);
+SamplerState           gAnisoWrap    : register(s4);   // 재질 텍스처 (밉 + 비등방 8)
 
 static const float3 kUp = float3(0, 1, 0);
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);

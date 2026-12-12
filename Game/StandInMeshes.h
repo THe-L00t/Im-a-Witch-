@@ -10,6 +10,13 @@
 namespace witch::StandIn
 {
     enum class GrassKind { Rye, Poa, Fescue };     // 호밀풀 · 포아풀 · 김의털
+
+    // 잎 아틀라스 (Assets/Textures/standin_leaves.png, 4×4 타일. tools/make_standin_textures.py가 만든다).
+    // 모델링 규칙 3.1: 잎맥·가장자리 색은 아틀라스 타일에 그리고, 잎의 UV는 그 타일을 가리킨다.
+    // 아래 식물 메시들은 UV가 이미 제 타일에 맞춰져 나온다 (줄기·꽃대는 Plain 타일).
+    enum class LeafTile { Plain = 0, Grass = 1, Herb = 2, Oak = 3, Litter = 4 };
+    constexpr int kLeafAtlasGrid = 4;
+    DirectX::XMFLOAT4 LeafTileRect(LeafTile tile);   // (u0, v0, u1, v1) — 타일 가장자리에서 조금 들어온 범위
     MeshData GrassTussock(GrassKind kind, float height, uint32_t seed);
     MeshData Rush(uint32_t seed);                  // 골풀 (개울가)
     MeshData Daisy(uint32_t seed);

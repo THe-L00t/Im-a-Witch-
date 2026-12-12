@@ -117,7 +117,7 @@ namespace witch
         params[1].Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE;
         params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
-        D3D12_STATIC_SAMPLER_DESC samplers[4]{};
+        D3D12_STATIC_SAMPLER_DESC samplers[5]{};
         auto sampler = [](UINT reg, D3D12_FILTER filter, D3D12_TEXTURE_ADDRESS_MODE mode)
         {
             D3D12_STATIC_SAMPLER_DESC s{};
@@ -136,12 +136,14 @@ namespace witch
         samplers[3] = sampler(3, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_BORDER);
         samplers[3].ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
         samplers[3].BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE;
+        samplers[4] = sampler(4, D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_WRAP);   // 재질 텍스처
+        samplers[4].MaxAnisotropy = 8;
 
         D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc{};
         desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
         desc.Desc_1_1.NumParameters = 2;
         desc.Desc_1_1.pParameters = params;
-        desc.Desc_1_1.NumStaticSamplers = 4;
+        desc.Desc_1_1.NumStaticSamplers = 5;
         desc.Desc_1_1.pStaticSamplers = samplers;
         desc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
 
@@ -376,6 +378,36 @@ namespace witch
         if (m_rt)
             m_rtScene.OnMeshAdded(id, m_meshes.back(), data);
         return id;
+    }
+
+    uint32_t Renderer::AddTexture(const TextureData& data)
+    {
+        if (data.width == 0 || data.height == 0 || data.rgba.size() != size_t(data.width) * data.height * 4)
+            throw std::runtime_error("AddTexture: bad texture data");
+        // 밉 사슬을 1×1까지 만든다 (멀리서 잎맥·무늬가 자글거리지 않게)
+        std::vector<TextureData> smaller;
+        for (const TextureData* cur = &data; cur->width > 1 || cur->height > 1; cur = &smaller.back())
+            smaller.push_back(Downsample(*cur));
+        const DXGI_FORMAT format = data.srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+        const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        TextureEntry e;
+        e.resource = m_device->CreateTexture2D(format, data.width, data.height, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+                                               nullptr, static_cast<UINT16>(smaller.size() + 1));
+        m_device->UploadTexture2D(e.resource.Get(), data.rgba.data(), data.width * 4, read, 0);
+        for (size_t i = 0; i < smaller.size(); ++i)
+            m_device->UploadTexture2D(e.resource.Get(), smaller[i].rgba.data(), smaller[i].width * 4, read, static_cast<UINT>(i + 1));
+        e.srv = m_device->CreateTextureSrv(e.resource.Get(), format);
+        e.average = AverageColorLinear(data);
+        m_textures.push_back(std::move(e));
+        return m_textures.back().srv + 1;   // 0은 "텍스처 없음"
+    }
+
+    XMFLOAT3 Renderer::TextureAverage(uint32_t texture) const
+    {
+        for (const TextureEntry& e : m_textures)
+            if (e.srv + 1 == texture)
+                return e.average;
+        return { 1, 1, 1 };
     }
 
     uint32_t Renderer::AddMaterial(const gpu::GpuMaterial& material)

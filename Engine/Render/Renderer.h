@@ -21,6 +21,7 @@
 #include "Heightfield.h"
 #include "RayTracing.h"
 #include "LightShafts.h"
+#include "Texture.h"
 
 namespace witch
 {
@@ -126,6 +127,9 @@ namespace witch
         uint32_t AddMesh(const MeshData& data);                  // 메시 번호
         const MeshHandle& Mesh(uint32_t id) const { return m_meshes[id]; }
         uint32_t AddMaterial(const gpu::GpuMaterial& material); // 재질 번호
+        // 텍스처를 GPU에 올린다 (밉은 여기서 만든다). 돌려주는 값을 재질의 albedoTexture에 넣는다 (0 = 텍스처 없음).
+        uint32_t AddTexture(const TextureData& data);
+        DirectX::XMFLOAT3 TextureAverage(uint32_t texture) const;   // 그 텍스처의 평균색 (선형) — 재질 bounceColor를 정할 때
         const gpu::GpuMaterial& Material(uint32_t id) const { return m_materials[id]; }
 
         // 지형 지정. 큐브 크기로 지형 격자·단면 벽 크기가 정해진다.
@@ -203,6 +207,13 @@ namespace witch
         ComPtr<ID3D12Resource>         m_materialBuffer;
         uint32_t                       m_materialSrv = 0;
         static constexpr uint32_t      kMaxMaterials = 4096;
+        struct TextureEntry
+        {
+            ComPtr<ID3D12Resource> resource;
+            uint32_t               srv = 0;
+            DirectX::XMFLOAT3      average{ 1, 1, 1 };
+        };
+        std::vector<TextureEntry>      m_textures;
 
         // 렌더 타깃
         Target m_gAlbedo, m_gNormal, m_gMaterial;     // G버퍼

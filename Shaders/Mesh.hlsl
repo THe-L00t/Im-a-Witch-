@@ -7,7 +7,7 @@ struct VSOut
     float3 wp  : WORLDPOS;
     float3 nrm : NORMAL;
     float3 col : COLOR;
-    float2 uv  : TEXCOORD0;   // 잎·풀잎 띠: u = 0 / 0.5(주맥) / 1, v = 잎밑 0 → 잎끝 1 (잎맥을 그리는 데 쓴다)
+    float2 uv  : TEXCOORD0;   // 텍스처 좌표 (아틀라스의 제 타일). 텍스처 없는 잎 재질은 u = 0 / 0.5(주맥) / 1, v = 잎밑 0 → 잎끝 1로 잎맥을 그린다
     float3 lp  : LOCALPOS;    // 물체 좌표 (질감 노이즈 — 목업과 같이 물체에 붙어 움직임)
     float3 ln  : LOCALNRM;    // 물체 좌표의 법선 (붓 자국의 방향을 정한다. 뼈대 캐릭터는 기본 자세의 법선)
     nointerpolation uint oid : OBJECTID;   // 물체 번호 (외곽선용, 14비트)
@@ -115,7 +115,19 @@ float3 BaseColor(GpuMaterial m, float3 lp, float3 ioff, float3 vcol)
     return c * vcol;
 }
 
-// 식물(얇은 재질)의 잎맥과 개체별 색 변이. 텍스처 없이 그린다.
+// 기본색 텍스처 (재질 albedoTexture). 색 = 재질 기본색 × 정점색 × 텍스처.
+//   식물의 잎맥·가장자리 색·무늬, 인물·소품에 그려 넣은 세부가 여기서 온다 (기획안 10장, 모델링 규칙 3.1: UV는 아틀라스의 제 타일을 가리킨다).
+//   텍스처에는 고유색만 담는다. 붓 면이 있어도 텍스처는 픽셀마다 그대로 읽는다 — 칸마다 한 색으로 묶는 것은 재질 얼룩뿐이다.
+//   dx·dy = UV의 화면 미분. 흐름 제어 밖(픽셀 셰이더 머리)에서 구해 넘긴다.
+float3 AlbedoTexture(GpuMaterial m, float2 uv, float2 dx, float2 dy)
+{
+    if (m.albedoTexture == 0)
+        return 1.0.xxx;
+    Texture2D<float4> t = ResourceDescriptorHeap[m.albedoTexture - 1];
+    return t.SampleGrad(gAnisoWrap, uv, dx, dy).rgb;
+}
+
+// 식물(얇은 재질)의 잎맥과 개체별 색 변이. 잎맥은 텍스처가 없는 재질을 위한 것이다 (텍스처가 있으면 재질 veinStrength = 0).
 //   변이: 개체마다 밝기 ±3%, 채도 ±4%. 종 사이의 색 차이보다 작게 둔다 (풀 3종은 색상각이 1~2°밖에 다르지 않아 색상은 건드리지 않는다).
 //   잎맥: 띠 메시의 UV로 그린다. 주맥(가운데 선) + 주맥에서 비스듬히 뻗는 측맥. 잎맥은 밝고 채도 낮게, 가장자리는 살짝 진하게.
 //         잎이 화면에서 좁아지면(약 12픽셀 아래) 서서히 지운다 — 좁은 잎에 선을 그리면 자글거린다.
@@ -188,7 +200,8 @@ GBufferOut PSMesh(VSOut i, bool front : SV_IsFrontFace)
 {
     ClipToCube(i.wp);
     GpuMaterial m = LoadMaterial(gDraw.materialId);
-    float3 base = BaseColor(m, i.lp, i.ioff, i.col);
+    const float3 tex = AlbedoTexture(m, i.uv, ddx(i.uv), ddy(i.uv));
+    float3 base = BaseColor(m, i.lp, i.ioff, i.col) * tex;
     if (m.flags & MATERIAL_THIN)
         base = PlantDetail(m, base, i.uv, i.ioff);
     float3 N = normalize(i.nrm);
@@ -205,7 +218,7 @@ GBufferOut PSMesh(VSOut i, bool front : SV_IsFrontFace)
     float3 center;
     MeshStroke(m, i.lp, front ? i.ln : -i.ln, i.ioff, stroke, alpha, center);
     if (stroke > 0)
-        base = BaseColor(m, center, i.ioff, i.col);
+        base = BaseColor(m, center, i.ioff, i.col) * tex;
     return MakeGBuffer(base, N, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
 }
 
@@ -215,16 +228,17 @@ GBufferOut PSMeshSolid(VSOut i, bool front : SV_IsFrontFace)
 {
     ClipToCube(i.wp);
     GpuMaterial m = LoadMaterial(gDraw.materialId);
+    const float3 tex = AlbedoTexture(m, i.uv, ddx(i.uv), ddy(i.uv));
     if (front)
     {
-        float3 base = BaseColor(m, i.lp, i.ioff, i.col);
+        float3 base = BaseColor(m, i.lp, i.ioff, i.col) * tex;
         if (m.flags & MATERIAL_EMISSIVE)
             return MakeGBuffer(base * m.emissive, i.nrm, gDraw.materialId, PIXEL_UNLIT, i.oid);
         float stroke, alpha;
         float3 center;
         MeshStroke(m, i.lp, i.ln, i.ioff, stroke, alpha, center);
         if (stroke > 0)
-            base = BaseColor(m, center, i.ioff, i.col);
+            base = BaseColor(m, center, i.ioff, i.col) * tex;
         return MakeGBuffer(base, i.nrm, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
     }
     return MakeGBuffer(m.sectionColor, CubeEntryNormal(i.wp), gDraw.materialId, PIXEL_SECTION, i.oid);

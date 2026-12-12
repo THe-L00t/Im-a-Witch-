@@ -408,7 +408,7 @@ namespace witch::rhi
         d.Format = format;
         d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        d.Texture2D.MipLevels = 1;
+        d.Texture2D.MipLevels = UINT(-1);   // 가진 밉 전부
         return CreateSrv(texture, d);
     }
 
@@ -447,10 +447,10 @@ namespace witch::rhi
 
     ComPtr<ID3D12Resource> Device::CreateTexture2D(DXGI_FORMAT format, UINT width, UINT height,
                                                    D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES initialState,
-                                                   const D3D12_CLEAR_VALUE* clear)
+                                                   const D3D12_CLEAR_VALUE* clear, UINT16 mipLevels)
     {
         auto hp = dx::HeapProps(D3D12_HEAP_TYPE_DEFAULT);
-        auto desc = dx::Tex2DDesc(format, width, height, flags);
+        auto desc = dx::Tex2DDesc(format, width, height, flags, mipLevels);
         ComPtr<ID3D12Resource> r;
         WITCH_CHECK(m_device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, initialState, clear, IID_PPV_ARGS(&r)));
         return r;
@@ -469,14 +469,14 @@ namespace witch::rhi
         m_pendingUploads.push_back(std::move(u));
     }
 
-    void Device::UploadTexture2D(ID3D12Resource* dst, const void* data, UINT rowBytes, D3D12_RESOURCE_STATES finalState)
+    void Device::UploadTexture2D(ID3D12Resource* dst, const void* data, UINT rowBytes, D3D12_RESOURCE_STATES finalState, UINT mip)
     {
         D3D12_RESOURCE_DESC desc = dst->GetDesc();
         PendingUpload u;
         UINT64 total = 0;
         UINT rows = 0;
         UINT64 rowSize = 0;
-        m_device->GetCopyableFootprints(&desc, 0, 1, 0, &u.footprint, &rows, &rowSize, &total);
+        m_device->GetCopyableFootprints(&desc, mip, 1, 0, &u.footprint, &rows, &rowSize, &total);
         // 텍스처 데이터는 임시 버퍼 안에서 512바이트 경계에 놓아야 한다
         uint8_t* mapped = AllocateStaging(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, u.staging, u.stagingOffset);
         const uint8_t* src = static_cast<const uint8_t*>(data);
@@ -486,6 +486,7 @@ namespace witch::rhi
         u.dst = dst;
         u.readState = finalState;
         u.isTexture = true;
+        u.subresource = mip;
         m_pendingUploads.push_back(std::move(u));
     }
 
@@ -530,6 +531,7 @@ namespace witch::rhi
                 D3D12_TEXTURE_COPY_LOCATION dst{};
                 dst.pResource = u.dst;
                 dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                dst.SubresourceIndex = u.subresource;
                 D3D12_TEXTURE_COPY_LOCATION src{};
                 src.pResource = u.staging;
                 src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;

@@ -88,6 +88,23 @@ namespace witch::StandIn
             AddRibbon(b, pts, nrm, w, cols, fold);
         }
 
+        // 잎이 아닌 조각(줄기·꽃대)의 UV 표시. WithTile이 이것을 무늬 없는 타일로 보낸다.
+        const XMFLOAT2 kStemUV{ -1.0f, -1.0f };
+
+        // 띠(잎·꽃잎·풀잎)의 UV (u 0~1 폭, v 0~1 길이)를 잎 아틀라스의 제 타일로 옮긴다. 줄기는 무늬 없는 타일 가운데로.
+        MeshData WithTile(MeshData m, LeafTile tile)
+        {
+            const XMFLOAT4 leaf = LeafTileRect(tile), plain = LeafTileRect(LeafTile::Plain);
+            for (gpu::GpuVertex& v : m.vertices)
+            {
+                if (v.uv.x < 0.0f)
+                    v.uv = { (plain.x + plain.z) * 0.5f, (plain.y + plain.w) * 0.5f };
+                else
+                    v.uv = { leaf.x + (leaf.z - leaf.x) * v.uv.x, leaf.y + (leaf.w - leaf.y) * v.uv.y };
+            }
+            return m;
+        }
+
         // 가는 관 (줄기·잔가지). 뚜껑 없음 — 얇은 재질로 그린다.
         void AddTube(MeshBuilder& b, const std::vector<XMVECTOR>& pts, float r0, float r1, int seg, const XMFLOAT3& color)
         {
@@ -105,7 +122,7 @@ namespace witch::StandIn
                 {
                     const float a = XM_2PI * i / seg;
                     XMVECTOR d = u * std::cos(a) + v * std::sin(a);
-                    ring.push_back(b.AddVertex(F3(pts[k] + d * r), F3(d), { 0, 0 }, col));
+                    ring.push_back(b.AddVertex(F3(pts[k] + d * r), F3(d), kStemUV, col));
                 }
                 if (k > 0)
                     for (int i = 0; i < seg; ++i)
@@ -151,6 +168,13 @@ namespace witch::StandIn
     }
 
     // ────────────────────────────────────────────────────────────── 풀 (모델링 규칙 3.3, grass.py tussock)
+
+    XMFLOAT4 LeafTileRect(LeafTile tile)
+    {
+        const float cell = 1.0f / kLeafAtlasGrid, inset = cell * 0.02f;   // 이웃 타일이 번져 들지 않게 2% 안쪽
+        const float u = float(int(tile) % kLeafAtlasGrid) * cell, v = float(int(tile) / kLeafAtlasGrid) * cell;
+        return { u + inset, v + inset, u + cell - inset, v + cell - inset };
+    }
 
     MeshData GrassTussock(GrassKind kind, float height, uint32_t seed)
     {
@@ -217,7 +241,7 @@ namespace witch::StandIn
                 AddRibbon(b, pts, nrm, w, cols, 0.5f);
             }
         }
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Grass);
     }
 
     MeshData Rush(uint32_t seed)
@@ -240,7 +264,7 @@ namespace witch::StandIn
                 AddTube(b, { c, c + V3(0.012f, 0.03f, 0) }, 0.004f, 0.002f, 4, Lin(0x8A6E48));
             }
         }
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Grass);
     }
 
     // ────────────────────────────────────────────────────────────── 꽃 (모델링 규칙 3.4)
@@ -275,7 +299,7 @@ namespace witch::StandIn
         }
         // 노란 반구 원반
         b.Data().Append(Shapes::Sphere(F3(top + up * 0.001f), { 0.0045f, 0.0025f, 0.0045f }, 10, 5, Col(Lin(0xE9C64F))));
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Herb);
     }
 
     MeshData Buttercup(uint32_t seed)
@@ -308,7 +332,7 @@ namespace witch::StandIn
                     [](float s) { return 0.95f * std::sin(XM_PI * std::pow(s, 0.7f)); }, Lin(0xC99A1E), Lin(0xFFE47A), 4, 0.1f);
         }
         b.Data().Append(Shapes::Sphere(F3(top + up * 0.002f), { 0.002f, 0.002f, 0.002f }, 6, 4, Col(Lin(0xE8B828))));
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Herb);
     }
 
     MeshData Harebell(uint32_t seed)
@@ -351,7 +375,7 @@ namespace witch::StandIn
                         Lin(0x7E66B4), Lin(0x9C86D0), 4, 0.06f, 0.0f);
             }
         }
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Herb);
     }
 
     MeshData Clover(uint32_t seed)
@@ -387,7 +411,7 @@ namespace witch::StandIn
                 b.Data().Append(Shapes::Sphere(F3(top), { 0.009f, 0.008f, 0.009f }, 8, 5, Col(Lin(0xFBF8F0))));
             }
         }
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Herb);
     }
 
     MeshData LeafLitter(uint32_t seed)
@@ -409,7 +433,7 @@ namespace witch::StandIn
             const float len = r.Range(0.08f, 0.12f);
             AddLeaf(b, p - axis * (len * 0.5f), axis, n2, len, OakLeafWidth, Mul(c, 0.9f), c, 6, -0.08f, 0.2f);   // 말림
         }
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Litter);
     }
 
     // ────────────────────────────────────────────────────────────── 참나무 (모델링 규칙 3.2)
@@ -570,7 +594,7 @@ namespace witch::StandIn
                 AddRibbon(b, pts, nrm, w, cols, 0.15f);
             }
         }
-        return b.Take();
+        return WithTile(b.Take(), LeafTile::Oak);
     }
 
     // ────────────────────────────────────────────────────────────── 소품 (애니풍)

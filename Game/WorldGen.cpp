@@ -291,6 +291,20 @@ namespace witch
             }
         r.SetTerrain(hf, cubeHalfSize, w.waterLevel, w.groundColor);
 
+        // ── 텍스처: 대용 식물의 잎 아틀라스 (잎맥·가장자리 색. 모델링 규칙 3.1 — 잎의 UV가 아틀라스의 제 타일을 가리킨다)
+        const TextureData leafAtlas = LoadTextureFile(AssetPath(L"Textures\\standin_leaves.png"));
+        const uint32_t texLeaves = r.AddTexture(leafAtlas);
+        // 색 = 기본색 × 정점색 × 텍스처. 기본색을 그 타일 평균의 역수로 두면, 멀리서(밉이 뭉개진 뒤) 본 색은 정점색 그대로다.
+        // 가까이 당기면 잎맥이 잎몸보다 밝고 옅게 보인다. 잎맥을 셰이더로 그리던 값(veinStrength)은 끈다.
+        auto leafTextured = [&](gpu::GpuMaterial mat, StandIn::LeafTile tile)
+        {
+            const XMFLOAT3 avg = AverageColorLinear(leafAtlas, StandIn::LeafTileRect(tile));
+            mat.albedoTexture = texLeaves;
+            mat.baseColor = { 1.0f / avg.x, 1.0f / avg.y, 1.0f / avg.z };
+            mat.veinStrength = 0.0f;
+            return mat;
+        };
+
         // ── 재질
         gpu::GpuMaterial m;
         // AO 거리 = 목업 재질의 AO 노드 Distance (grass 0.22, herb 0.15, leaf 0.7, litter 0.2, bark 0.5)
@@ -298,21 +312,21 @@ namespace witch
         m.bounceColor = Lin(0x78944A);   // 풀: 정점색(종별 초록)의 대략 평균
         m.brushScale = 5.0f;             // 붓자국 20cm: 한 자국이 풀 여러 포기에 걸친다
         m.veinStrength = 0.5f; m.veinCount = 0.0f; m.variation = 1.0f; m.translucency = 0.3f;   // 풀잎: 주맥(용골선)만
-        const uint32_t matGrass = r.AddMaterial(m);
+        const uint32_t matGrass = r.AddMaterial(leafTextured(m, StandIn::LeafTile::Grass));
         m = Toon(0xFFFFFF, kTintHerb, MATERIAL_THIN, 0.2f, 0.5f); m.normalUpBlend = 0.5f; m.backColor = Lin(0xE6EAC6); m.backMix = 0.15f; m.aoDistance = 0.15f;
         m.hueShiftLit *= 0.5f; m.hueShiftShade *= 0.5f;   // 꽃: 꽃색이 종의 정체성이라 색상 이동을 절반으로
         m.bounceColor = Lin(0x9AAF70);   // 꽃·풀꽃: 잎과 꽃이 섞인 연한 초록
         m.veinStrength = 0.5f; m.veinCount = 5.0f; m.variation = 1.0f; m.translucency = 0.4f;
-        const uint32_t matHerb = r.AddMaterial(m);
+        const uint32_t matHerb = r.AddMaterial(leafTextured(m, StandIn::LeafTile::Herb));
         m = Toon(0xFFFFFF, kTintGreen, MATERIAL_THIN, 0.25f, 0.7f); m.backColor = Lin(0xB9C78E); m.backMix = 0.45f; m.aoDistance = 0.7f;
         m.bounceColor = Lin(0x5B7633);   // 참나무 잎
         m.brushScale = 4.0f;
         m.veinStrength = 0.6f; m.veinCount = 7.0f; m.variation = 1.0f; m.translucency = 0.6f;   // 주맥 + 측맥 7쌍
-        const uint32_t matLeaf = r.AddMaterial(m);
+        const uint32_t matLeaf = r.AddMaterial(leafTextured(m, StandIn::LeafTile::Oak));
         m = Toon(0xFFFFFF, kTintEarth, MATERIAL_THIN, 0.0f, 0.5f); m.normalUpBlend = 0.85f; m.aoDistance = 0.2f;
         m.bounceColor = Lin(0x8C6E4A);   // 낙엽
         m.veinStrength = 0.4f; m.veinCount = 6.0f; m.variation = 1.0f;
-        const uint32_t matLitter = r.AddMaterial(m);
+        const uint32_t matLitter = r.AddMaterial(leafTextured(m, StandIn::LeafTile::Litter));
         m = Noise3(Toon(0x5C5146, kTintBark, MATERIAL_SOLID, 0.35f, 0.5f), 0x83786A, 7.0f, { 4, 0.5f, 4 }, 0x6E7354, 0.45f);   // 셋째 색 = 이끼빛
         m.sectionColor = Lin(0xD0AA80);   // 잘린 나무 속 (나이테 색)
         m.aoDistance = 0.5f;
