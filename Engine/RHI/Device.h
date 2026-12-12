@@ -55,7 +55,7 @@ namespace witch::rhi
         uint32_t AllocateDescriptor();                     // 바인드리스 힙 번호
         void     FreeDescriptor(uint32_t index);           // 지연 해제
         D3D12_CPU_DESCRIPTOR_HANDLE CpuDescriptor(uint32_t index) const;
-        ID3D12DescriptorHeap* ResourceHeap() const { return m_resourceHeap.Get(); }
+        ID3D12DescriptorHeap* ResourceHeap() const { return m_resources.heap.Get(); }
 
         D3D12_CPU_DESCRIPTOR_HANDLE AllocateRtv();
         D3D12_CPU_DESCRIPTOR_HANDLE AllocateDsv();
@@ -122,8 +122,26 @@ namespace witch::rhi
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
         };
 
+        // 서술자 힙 하나와 빈 자리 목록. 세 힙(바인드리스·RTV·DSV)이 같은 방식으로 번호를 내준다.
+        struct DescriptorPool
+        {
+            ComPtr<ID3D12DescriptorHeap> heap;
+            UINT                  stride = 0;
+            uint32_t              capacity = 0, next = 0;
+            std::vector<uint32_t> free;
+            const char*           label = "";
+
+            void     Create(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t count, bool shaderVisible, const char* name);
+            uint32_t Allocate();
+            void     Free(uint32_t index) { free.push_back(index); }
+            D3D12_CPU_DESCRIPTOR_HANDLE Cpu(uint32_t index) const;
+            uint32_t IndexOf(D3D12_CPU_DESCRIPTOR_HANDLE h) const;
+        };
+
         void CreateDevice(bool enableDebugLayer);
         void CheckFeatures();
+        void WaitForFence(UINT64 value);
+        uint32_t CreateSrv(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc);
         void CreateSwapChain(HWND hwnd);
         void CreateBackBuffers();
         void ReleaseBackBuffers();
@@ -139,12 +157,7 @@ namespace witch::rhi
         ComPtr<IDXGISwapChain3>           m_swapChain;
         ComPtr<ID3D12InfoQueue>           m_infoQueue;
 
-        ComPtr<ID3D12DescriptorHeap>      m_resourceHeap;
-        ComPtr<ID3D12DescriptorHeap>      m_rtvHeap;
-        ComPtr<ID3D12DescriptorHeap>      m_dsvHeap;
-        UINT                              m_resourceDescSize = 0, m_rtvDescSize = 0, m_dsvDescSize = 0;
-        std::vector<uint32_t>             m_freeResource, m_freeRtv, m_freeDsv;
-        uint32_t                          m_nextResource = 0, m_nextRtv = 0, m_nextDsv = 0;
+        DescriptorPool                    m_resources, m_rtvs, m_dsvs;   // 바인드리스(셰이더가 봄), RTV, DSV
 
         ComPtr<ID3D12Resource>            m_backBuffers[kFrameCount];
         D3D12_CPU_DESCRIPTOR_HANDLE       m_backBufferRtv[kFrameCount]{};

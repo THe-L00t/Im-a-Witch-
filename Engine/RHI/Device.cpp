@@ -25,18 +25,9 @@ namespace witch::rhi
         qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
         WITCH_CHECK(m_device->CreateCommandQueue(&qd, IID_PPV_ARGS(&m_queue)));
 
-        auto makeHeap = [&](D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count, bool shaderVisible, ComPtr<ID3D12DescriptorHeap>& heap, UINT& size)
-        {
-            D3D12_DESCRIPTOR_HEAP_DESC d{};
-            d.Type = type;
-            d.NumDescriptors = count;
-            d.Flags = shaderVisible ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-            WITCH_CHECK(m_device->CreateDescriptorHeap(&d, IID_PPV_ARGS(&heap)));
-            size = m_device->GetDescriptorHandleIncrementSize(type);
-        };
-        makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kResourceDescriptorCount, true, m_resourceHeap, m_resourceDescSize);
-        makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvDescriptorCount, false, m_rtvHeap, m_rtvDescSize);
-        makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvDescriptorCount, false, m_dsvHeap, m_dsvDescSize);
+        m_resources.Create(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kResourceDescriptorCount, true, "Bindless");
+        m_rtvs.Create(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvDescriptorCount, false, "RTV");
+        m_dsvs.Create(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvDescriptorCount, false, "DSV");
 
         CreateSwapChain(hwnd);
         CreateBackBuffers();
@@ -205,17 +196,22 @@ namespace witch::rhi
 
     // ────────────────────────────────────────────────────────────── 동기화
 
+    void Device::WaitForFence(UINT64 value)
+    {
+        if (value != 0 && m_fence->GetCompletedValue() < value)
+        {
+            WITCH_CHECK(m_fence->SetEventOnCompletion(value, m_fenceEvent));
+            WaitForSingleObject(m_fenceEvent, INFINITE);
+        }
+    }
+
     void Device::WaitForGpu()
     {
         if (!m_queue || !m_fence)
             return;
         const UINT64 v = ++m_fenceValue;
         WITCH_CHECK(m_queue->Signal(m_fence.Get(), v));
-        if (m_fence->GetCompletedValue() < v)
-        {
-            WITCH_CHECK(m_fence->SetEventOnCompletion(v, m_fenceEvent));
-            WaitForSingleObject(m_fenceEvent, INFINITE);
-        }
+        WaitForFence(v);
     }
 
     void Device::Resize(UINT width, UINT height)
@@ -235,7 +231,7 @@ namespace witch::rhi
     {
         m_releaseQueue[slot].clear();
         for (uint32_t idx : m_descriptorReleaseQueue[slot])
-            m_freeResource.push_back(idx);
+            m_resources.Free(idx);
         m_descriptorReleaseQueue[slot].clear();
     }
 
@@ -243,19 +239,14 @@ namespace witch::rhi
 
     ID3D12GraphicsCommandList* Device::BeginFrame()
     {
-        const UINT64 wait = m_slotFence[m_frameSlot];
-        if (wait != 0 && m_fence->GetCompletedValue() < wait)
-        {
-            WITCH_CHECK(m_fence->SetEventOnCompletion(wait, m_fenceEvent));
-            WaitForSingleObject(m_fenceEvent, INFINITE);
-        }
+        WaitForFence(m_slotFence[m_frameSlot]);   // 이 프레임 슬롯을 GPU가 다 쓸 때까지
         ReleaseCompleted(m_frameSlot);
         m_transientOffset = 0;
 
         WITCH_CHECK(m_allocators[m_frameSlot]->Reset());
         WITCH_CHECK(m_commandList->Reset(m_allocators[m_frameSlot].Get(), nullptr));
 
-        ID3D12DescriptorHeap* heaps[] = { m_resourceHeap.Get() };
+        ID3D12DescriptorHeap* heaps[] = { m_resources.heap.Get() };
         m_commandList->SetDescriptorHeaps(1, heaps);
 
         FlushUploads(m_commandList.Get());
@@ -324,68 +315,67 @@ namespace witch::rhi
 
     // ────────────────────────────────────────────────────────────── 서술자
 
-    uint32_t Device::AllocateDescriptor()
+    void Device::DescriptorPool::Create(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t count, bool shaderVisible, const char* name)
     {
-        if (!m_freeResource.empty())
-        {
-            uint32_t i = m_freeResource.back();
-            m_freeResource.pop_back();
-            return i;
-        }
-        if (m_nextResource >= kResourceDescriptorCount)
-            throw std::runtime_error("Bindless descriptor heap exhausted");
-        return m_nextResource++;
+        D3D12_DESCRIPTOR_HEAP_DESC d{};
+        d.Type = type;
+        d.NumDescriptors = count;
+        d.Flags = shaderVisible ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+        WITCH_CHECK(device->CreateDescriptorHeap(&d, IID_PPV_ARGS(&heap)));
+        stride = device->GetDescriptorHandleIncrementSize(type);
+        capacity = count;
+        next = 0;
+        free.clear();
+        label = name;
     }
 
+    uint32_t Device::DescriptorPool::Allocate()
+    {
+        if (!free.empty())
+        {
+            const uint32_t i = free.back();
+            free.pop_back();
+            return i;
+        }
+        if (next >= capacity)
+            throw std::runtime_error(std::string(label) + " descriptor heap exhausted");
+        return next++;
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE Device::DescriptorPool::Cpu(uint32_t index) const
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE h = heap->GetCPUDescriptorHandleForHeapStart();
+        h.ptr += static_cast<SIZE_T>(index) * stride;
+        return h;
+    }
+
+    uint32_t Device::DescriptorPool::IndexOf(D3D12_CPU_DESCRIPTOR_HANDLE h) const
+    {
+        return static_cast<uint32_t>((h.ptr - heap->GetCPUDescriptorHandleForHeapStart().ptr) / stride);
+    }
+
+    uint32_t Device::AllocateDescriptor() { return m_resources.Allocate(); }
+
+    // 바인드리스 번호는 GPU가 그 프레임을 다 쓴 뒤에 돌려준다 (셰이더가 아직 읽고 있을 수 있다).
     void Device::FreeDescriptor(uint32_t index)
     {
         if (index != kInvalidDescriptor)
             m_descriptorReleaseQueue[m_frameSlot].push_back(index);
     }
 
-    D3D12_CPU_DESCRIPTOR_HANDLE Device::CpuDescriptor(uint32_t index) const
-    {
-        D3D12_CPU_DESCRIPTOR_HANDLE h = m_resourceHeap->GetCPUDescriptorHandleForHeapStart();
-        h.ptr += static_cast<SIZE_T>(index) * m_resourceDescSize;
-        return h;
-    }
+    D3D12_CPU_DESCRIPTOR_HANDLE Device::CpuDescriptor(uint32_t index) const { return m_resources.Cpu(index); }
 
-    D3D12_CPU_DESCRIPTOR_HANDLE Device::AllocateRtv()
-    {
-        uint32_t i;
-        if (!m_freeRtv.empty()) { i = m_freeRtv.back(); m_freeRtv.pop_back(); }
-        else
-        {
-            if (m_nextRtv >= kRtvDescriptorCount) throw std::runtime_error("RTV heap exhausted");
-            i = m_nextRtv++;
-        }
-        D3D12_CPU_DESCRIPTOR_HANDLE h = m_rtvHeap->GetCPUDescriptorHandleForHeapStart();
-        h.ptr += static_cast<SIZE_T>(i) * m_rtvDescSize;
-        return h;
-    }
+    // RTV·DSV는 명령을 기록할 때 복사되므로 바로 돌려줘도 된다.
+    D3D12_CPU_DESCRIPTOR_HANDLE Device::AllocateRtv() { return m_rtvs.Cpu(m_rtvs.Allocate()); }
+    D3D12_CPU_DESCRIPTOR_HANDLE Device::AllocateDsv() { return m_dsvs.Cpu(m_dsvs.Allocate()); }
+    void Device::FreeRtv(D3D12_CPU_DESCRIPTOR_HANDLE h) { m_rtvs.Free(m_rtvs.IndexOf(h)); }
+    void Device::FreeDsv(D3D12_CPU_DESCRIPTOR_HANDLE h) { m_dsvs.Free(m_dsvs.IndexOf(h)); }
 
-    D3D12_CPU_DESCRIPTOR_HANDLE Device::AllocateDsv()
+    uint32_t Device::CreateSrv(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc)
     {
-        uint32_t i;
-        if (!m_freeDsv.empty()) { i = m_freeDsv.back(); m_freeDsv.pop_back(); }
-        else
-        {
-            if (m_nextDsv >= kDsvDescriptorCount) throw std::runtime_error("DSV heap exhausted");
-            i = m_nextDsv++;
-        }
-        D3D12_CPU_DESCRIPTOR_HANDLE h = m_dsvHeap->GetCPUDescriptorHandleForHeapStart();
-        h.ptr += static_cast<SIZE_T>(i) * m_dsvDescSize;
-        return h;
-    }
-
-    void Device::FreeRtv(D3D12_CPU_DESCRIPTOR_HANDLE h)
-    {
-        m_freeRtv.push_back(static_cast<uint32_t>((h.ptr - m_rtvHeap->GetCPUDescriptorHandleForHeapStart().ptr) / m_rtvDescSize));
-    }
-
-    void Device::FreeDsv(D3D12_CPU_DESCRIPTOR_HANDLE h)
-    {
-        m_freeDsv.push_back(static_cast<uint32_t>((h.ptr - m_dsvHeap->GetCPUDescriptorHandleForHeapStart().ptr) / m_dsvDescSize));
+        const uint32_t idx = AllocateDescriptor();
+        m_device->CreateShaderResourceView(resource, &desc, CpuDescriptor(idx));
+        return idx;
     }
 
     uint32_t Device::CreateStructuredSrv(ID3D12Resource* buffer, UINT elementCount, UINT stride)
@@ -396,9 +386,7 @@ namespace witch::rhi
         d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         d.Buffer.NumElements = elementCount;
         d.Buffer.StructureByteStride = stride;
-        uint32_t idx = AllocateDescriptor();
-        m_device->CreateShaderResourceView(buffer, &d, CpuDescriptor(idx));
-        return idx;
+        return CreateSrv(buffer, d);
     }
 
     uint32_t Device::CreateRawSrv(ID3D12Resource* buffer, UINT64 byteSize)
@@ -409,9 +397,7 @@ namespace witch::rhi
         d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         d.Buffer.NumElements = static_cast<UINT>(byteSize / 4);
         d.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
-        uint32_t idx = AllocateDescriptor();
-        m_device->CreateShaderResourceView(buffer, &d, CpuDescriptor(idx));
-        return idx;
+        return CreateSrv(buffer, d);
     }
 
     uint32_t Device::CreateTextureSrv(ID3D12Resource* texture, DXGI_FORMAT format)
@@ -421,9 +407,7 @@ namespace witch::rhi
         d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         d.Texture2D.MipLevels = 1;
-        uint32_t idx = AllocateDescriptor();
-        m_device->CreateShaderResourceView(texture, &d, CpuDescriptor(idx));
-        return idx;
+        return CreateSrv(texture, d);
     }
 
     uint32_t Device::CreateAccelerationStructureSrv(D3D12_GPU_VIRTUAL_ADDRESS address)
@@ -433,9 +417,7 @@ namespace witch::rhi
         d.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
         d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         d.RaytracingAccelerationStructure.Location = address;
-        uint32_t idx = AllocateDescriptor();
-        m_device->CreateShaderResourceView(nullptr, &d, CpuDescriptor(idx));
-        return idx;
+        return CreateSrv(nullptr, d);
     }
 
     // ────────────────────────────────────────────────────────────── 자원
