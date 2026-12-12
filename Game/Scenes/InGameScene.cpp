@@ -118,6 +118,9 @@ namespace witch
         const std::wstring pos = CommandLine::Get(L"--pos");
         if (!pos.empty())
             swscanf_s(pos.c_str(), L"%f,%f", &m_playerPos.x, &m_playerPos.z);
+        const std::wstring walk = CommandLine::Get(L"--walk-to");   // 그 자리까지 걸어간다 (큐브가 따라가며 지형을 다시 만드는 길 확인용)
+        if (!walk.empty())
+            m_autoWalk = swscanf_s(walk.c_str(), L"%f,%f", &m_walkTarget.x, &m_walkTarget.y) == 2;
         const std::wstring lock = CommandLine::Get(L"--lock-cube");
         if (!lock.empty())
         {
@@ -207,6 +210,12 @@ namespace witch
         if (in.IsDown('S')) { move.x -= f.x; move.y -= f.y; }
         if (in.IsDown('D')) { move.x += r.x; move.y += r.y; }
         if (in.IsDown('A')) { move.x -= r.x; move.y -= r.y; }
+        if (m_autoWalk)   // 자동 걷기 (--walk-to): 목표 쪽으로. 다 오면 선다
+        {
+            move = { m_walkTarget.x - m_playerPos.x, m_walkTarget.y - m_playerPos.z };
+            if (move.x * move.x + move.y * move.y <= 0.001f * 0.001f)
+                m_autoWalk = false;
+        }
         const float len = std::sqrt(move.x * move.x + move.y * move.y);
         const bool moving = len > 0.001f && m_action != Action::Gather;
         if (moving)
@@ -215,8 +224,9 @@ namespace witch
             const float speed = in.IsDown(VK_SHIFT) ? 3.2f : 1.3f;
             const XMFLOAT2 ws = m_world.heightfield.WorldSize();
             const XMFLOAT2 org = m_world.heightfield.Origin();
-            m_playerPos.x = std::clamp(m_playerPos.x + move.x / len * speed * dt, org.x + 5.0f, org.x + ws.x - 5.0f);
-            m_playerPos.z = std::clamp(m_playerPos.z + move.y / len * speed * dt, org.y + 5.0f, org.y + ws.y - 5.0f);
+            const float step = m_autoWalk ? std::min(speed * dt, len) : speed * dt;   // 자동 걷기는 목표를 지나치지 않는다
+            m_playerPos.x = std::clamp(m_playerPos.x + move.x / len * step, org.x + 5.0f, org.x + ws.x - 5.0f);
+            m_playerPos.z = std::clamp(m_playerPos.z + move.y / len * step, org.y + 5.0f, org.y + ws.y - 5.0f);
             // 몸 돌리기는 부드럽게
             const float target = std::atan2(move.x, move.y);
             float d = std::remainder(target - m_playerYaw, XM_2PI);

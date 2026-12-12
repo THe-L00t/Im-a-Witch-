@@ -10,6 +10,7 @@
 //   --time-speed 240 (시간 흐름 배율: 240이면 하루가 2.5초)
 //   --yaw-deg 20 --target-height 1.0 --look 0.5,0.2 (근접 캡처)
 //   --anim idle|walk|gather|talk --anim-time 0.9 (그 자세로 멈춤)
+//   --walk-to 3.3,1.4 (주인공이 그 자리까지 걸어가서 선다)
 //   --beams 0.8 (빛 기둥 세기 고정. 없으면 숲 연출대로)
 #pragma once
 
@@ -60,6 +61,8 @@ namespace witch
         float         m_beamOverride = -1.0f;
         bool          m_firstUpdate = true;
         DirectX::XMFLOAT2 m_lockedCenter{ 0, 0 };
+        bool          m_autoWalk = false;      // --walk-to: 목표까지 스스로 걷는 중
+        DirectX::XMFLOAT2 m_walkTarget{ 0, 0 };
 
         // 측정 (처음 60프레임 제외): 프레임 시간, 렌더러 CPU 시간
         double        m_frameTimeSum = 0;
