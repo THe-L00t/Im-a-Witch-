@@ -63,6 +63,15 @@ namespace witch
         L.litColor = Lerp({ 0.62f, 0.70f, 0.98f }, Lerp({ 1.07f, 1.0f, 0.90f }, { 1.12f, 0.86f, 0.70f }, dusk * day), day);   // 낮 = 목업 LIT
         L.shadeColor = Lerp({ 0.40f, 0.44f, 0.66f }, Lerp({ 1.0f, 1.0f, 1.0f }, { 0.92f, 0.84f, 0.92f }, dusk), day);
 
+        // 환경광 (회화풍 툰): 위를 보는 면은 하늘빛(차가움), 아래를 보는 면은 지면에서 되비친 빛(따뜻함).
+        //   낮: 하늘 (0.86, 0.91, 1.00) × 0.80, 지면 (1.00, 0.92, 0.80) × 0.55. 해질녘: 하늘이 모브로, 지면이 주황으로.
+        //   색은 옅게 둔다 (진하면 그늘의 빨강이 분홍으로 뜬다). 차가운 그늘은 재질의 색상 이동이 맡는다.
+        //   밤은 shadeColor가 곱해져 어둡고 푸르게 된다. 해가 없으면 지면에서 되비치는 빛도 줄인다.
+        L.ambientSky = Lerp({ 0.688f, 0.728f, 0.80f }, { 0.72f, 0.64f, 0.70f }, dusk * day);
+        L.ambientGround = Lerp({ 0.55f, 0.506f, 0.44f }, { 0.54f, 0.43f, 0.34f }, dusk * day);
+        const float bounce = 0.4f + 0.6f * day;
+        L.ambientGround = { L.ambientGround.x * bounce, L.ambientGround.y * bounce, L.ambientGround.z * bounce };
+
         // 하늘: 낮 = 목업 world 램프(아래 #F1E4D6, 0.45 #CCD8EE, 위 #86A6DC). 황혼·밤 = 기획안 7.1 팔레트
         const XMFLOAT3 dayB = SrgbToLinear(0xF1E4D6), dayM = SrgbToLinear(0xCCD8EE), dayT = SrgbToLinear(0x86A6DC);
         const XMFLOAT3 duskB = SrgbToLinear(0xE7B79A), duskM = SrgbToLinear(0xB89A9E), duskT = SrgbToLinear(0x947B7B);   // 황혼 모브

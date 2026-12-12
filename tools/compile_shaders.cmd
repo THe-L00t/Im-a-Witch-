@@ -24,8 +24,6 @@ call :compile Mesh PSMesh ps
 call :compile Mesh PSMeshSolid ps
 call :compile Mesh VSShadow vs
 call :compile Mesh PSShadow ps
-call :compile Mesh VSOutline vs
-call :compile Mesh PSOutline ps
 call :compile Terrain VSTerrain vs
 call :compile Terrain PSTerrain ps
 call :compile Terrain VSTerrainShadow vs
@@ -40,6 +38,7 @@ call :compile Lighting PSVisibilityRaster ps
 call :compile Lighting PSDenoise ps
 call :compile Lighting PSResolve ps
 call :compile Lighting PSGapMap ps
+call :compile Outline PSEdge ps
 call :compile Beam VSBeam vs
 call :compile Beam PSBeam ps
 call :compile Post PSComposite ps
@@ -51,7 +50,7 @@ if not "!ERR!"=="0" (
   echo error: 셰이더 컴파일 실패
   exit /b 1
 )
-echo 셰이더 27개 컴파일 완료 ^(%CFG%^)
+echo 셰이더 26개 컴파일 완료 ^(%CFG%^)
 exit /b 0
 
 :compile

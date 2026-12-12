@@ -50,7 +50,7 @@ namespace witch
         if (std::fabs(m_targetYaw - m_yaw) < 1e-4f)
             m_yaw = m_targetYaw;
 
-        m_target = { cube.center.x, cube.groundY + targetHeight, cube.center.y };
+        m_target = { cube.center.x + lookOffset.x, cube.groundY + targetHeight, cube.center.y + lookOffset.y };
         const float pitch = XMConvertToRadians(pitchDeg);
         const float cp = std::cos(pitch);
         m_position = { m_target.x - distance * cp * std::sin(m_yaw),

@@ -33,8 +33,9 @@ float3 Sky(float2 uv)
 float4 PSComposite(PVOut i) : SV_Target
 {
     float4 src = Tex(gFrame.hdrIndex).Load(int3(i.pos.xy, 0));
-    // 하늘 픽셀(알파 0)에도 빛 기둥이 더해져 있을 수 있다 → 하늘 + 더해진 빛
-    float3 c = src.a <= 0.5 ? Sky(i.uv) + src.rgb : src.rgb;
+    // 알파 = 덮임 (지형·물체 1, 하늘 0, 하늘 위에 그은 외곽선은 그 사이) → 하늘은 덮이지 않은 만큼만 보인다.
+    // 하늘 픽셀에 더해진 빛 기둥(알파 0)은 그대로 더해진다.
+    float3 c = src.rgb + Sky(i.uv) * (1.0 - saturate(src.a));
     return float4(saturate(LinearToSrgb(c)), 1);
 }
 

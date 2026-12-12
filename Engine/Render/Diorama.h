@@ -32,6 +32,7 @@ namespace witch
         float fovYDeg = 32.0f;
         float rotateSharpness = 10.0f;
         float targetHeight = 0.6f;  // 바라보는 점: 큐브 지면 + 0.6m (셰이딩목업 카메라 기준)
+        DirectX::XMFLOAT2 lookOffset{ 0, 0 };   // 시험·연출용: 바라보는 점을 큐브 중심에서 xz로 옮김 (근접 캡처)
 
         void SetYawStep(int step);  // 0..7, 0이면 남쪽(-z)에서 북쪽을 본다
         void RotateStep(int delta); // +1 = 시계 방향 45°

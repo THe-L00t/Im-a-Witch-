@@ -214,28 +214,31 @@ namespace witch
         auto t = m_device->AllocateTransient(UINT64(maxN) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC), D3D12_RAYTRACING_INSTANCE_DESCS_BYTE_ALIGNMENT);
         auto* descs = reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(t.cpu);
         uint32_t count = 0;
-        auto push = [&](const XMFLOAT4 rows[3], D3D12_GPU_VIRTUAL_ADDRESS blas)
+        // id = InstanceID: 셰이더가 맞은 물체의 재질을 알 수 있게 재질 번호를 넣는다 (지형은 RT_TERRAIN_ID).
+        auto push = [&](const XMFLOAT4 rows[3], D3D12_GPU_VIRTUAL_ADDRESS blas, uint32_t id)
         {
             if (count >= maxN || !blas) return;
             D3D12_RAYTRACING_INSTANCE_DESC& d = descs[count++];
             std::memset(&d, 0, sizeof(d));
             std::memcpy(d.Transform, rows, sizeof(float) * 12);   // 3x4 행 = Instance.rows 그대로
+            d.InstanceID = id & 0xFFFFFF;
             d.InstanceMask = 0xFF;
             d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
             d.AccelerationStructure = blas;
         };
         for (const Instance* in : instances)
             if (in->mesh < m_blas.size() && m_blas[in->mesh])
-                push(in->rows, m_blas[in->mesh]->GetGPUVirtualAddress());
+                push(in->rows, m_blas[in->mesh]->GetGPUVirtualAddress(), in->material);
         if (haveTerrain)
         {
             const XMFLOAT4 identity[3] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
-            push(identity, m_terrain.result->GetGPUVirtualAddress());
+            push(identity, m_terrain.result->GetGPUVirtualAddress(), RT_TERRAIN_ID);
         }
         if (skinned)
             for (size_t i = 0; i < skinned->size() && i < m_skinned.size(); ++i)
                 if (m_skinned[i].result)
-                    push((*skinned)[i].transform.rows, m_skinned[i].result->GetGPUVirtualAddress());
+                    push((*skinned)[i].transform.rows, m_skinned[i].result->GetGPUVirtualAddress(),
+                         (*skinned)[i].parts && !(*skinned)[i].parts->empty() ? (*skinned)[i].parts->front().material : 0u);   // 인물: 첫 부위의 재질
 
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
         desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;

@@ -1,5 +1,5 @@
-// Common.hlsli — 바인드리스 접근, 디오라마 큐브 클리핑, s1 툰 셰이딩 공통 함수.
-// 셰이딩 기준: 기획/목업/셰이딩목업/안내.md 와 s1_src/lib4.py 의 toon() — 값은 거기서 그대로 옮긴다.
+// Common.hlsli — 바인드리스 접근, 디오라마 큐브 클리핑, 회화풍 툰 셰이딩 공통 함수.
+// 셰이딩 기준: 기술/회화풍_셰이딩_계획.md (이전 기준이던 s1 목업 규칙을 대체한다).
 #ifndef WITCH_COMMON_HLSLI
 #define WITCH_COMMON_HLSLI
 
@@ -130,6 +130,13 @@ float4 GroundColor(float2 xz)   // rgb = 지면 색, a = 숲 밀도 (갓레이: 
     return g.SampleLevel(gLinearClamp, HeightUV(xz), 0);
 }
 
+// 지면의 색조: 지면 색 지도는 풀 아래 흙색이라 아주 어둡다 → 밝기는 버리고 색조만 쓴다 (풀밭 = 올리브, 흙길 = 갈색).
+float3 GroundHue(float2 xz)
+{
+    float3 g = GroundColor(xz).rgb;
+    return g / max(max(g.r, g.g), max(g.b, 1e-4));
+}
+
 // ── 노이즈 (질감 색면용) ─────────────────────────────────────────
 float Hash21(float2 p)
 {
@@ -173,6 +180,44 @@ float Fbm3(float3 p, int octaves)
     return sum / norm;
 }
 
+// 기울기 노이즈 (값 노이즈와 달리 격자 모양이 비치지 않는다). 0~1, 0.5 주변에 모인다.
+float3 Hash33(float3 p)
+{
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx) * 2.0 - 1.0;
+}
+float GradNoise3(float3 p)
+{
+    float3 i = floor(p), f = frac(p);
+    float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float n000 = dot(Hash33(i), f), n100 = dot(Hash33(i + float3(1, 0, 0)), f - float3(1, 0, 0));
+    float n010 = dot(Hash33(i + float3(0, 1, 0)), f - float3(0, 1, 0)), n110 = dot(Hash33(i + float3(1, 1, 0)), f - float3(1, 1, 0));
+    float n001 = dot(Hash33(i + float3(0, 0, 1)), f - float3(0, 0, 1)), n101 = dot(Hash33(i + float3(1, 0, 1)), f - float3(1, 0, 1));
+    float n011 = dot(Hash33(i + float3(0, 1, 1)), f - float3(0, 1, 1)), n111 = dot(Hash33(i + float3(1, 1, 1)), f - float3(1, 1, 1));
+    float n = lerp(lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y),
+                   lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y), u.z);
+    return saturate(n * 0.9 + 0.5);
+}
+float GradFbm3(float3 p)   // 두 옥타브
+{
+    return GradNoise3(p) * 0.67 + GradNoise3(p * 2.03 + 17.1) * 0.33;
+}
+
+// ── 붓결 ────────────────────────────────────────────────────────
+// 붓으로 찍은 얼룩: 노이즈를 부드러운 3단(어두운 자국 / 바탕 / 밝은 자국)으로 나눈 값, -1 ~ +1.
+// 연속으로 흐르는 얼룩이 아니라 경계가 있는 자국이라야 붓질로 읽힌다. 경계는 부드럽게 둔다.
+float Dab(float3 p)
+{
+    float n = GradFbm3(p);
+    return smoothstep(0.42, 0.47, n) + smoothstep(0.53, 0.58, n) - 1.0;
+}
+// 큰 자국 70% + 작은 자국 30%. p = 좌표 × 재질 brushScale.
+float BrushField(float3 p)
+{
+    return 0.7 * Dab(p) + 0.3 * Dab(p * 2.7 + 11.3);
+}
+
 // ── 그림자 ──────────────────────────────────────────────────────
 // 그림자 맵 비교 한 번 (섞지 않음: 0 또는 1). 반그림자·PCF 없음.
 float ShadowMapBinary(float3 wp, float3 n)
@@ -187,74 +232,192 @@ float ShadowMapBinary(float3 wp, float3 n)
     return s.z <= sm.Load(int3(t, 0)) ? 1.0 : 0.0;
 }
 
-// 이산적 경계(0.40에서 딱 끊음) + 1픽셀 앨리어싱 제거: 화면 미분 폭만큼만 덮임 비율.
-// 반그림자처럼 넓게 번지지 않는다 — 평평한 면에서는 미분이 0이라 완전히 딱 끊긴다.
-float AAStep(float edge, float x)
+// ── 색 공간: OKLab (Björn Ottosson). 입력·출력은 선형 sRGB ────────
+// 색상을 돌려도 보이는 밝기가 유지된다 (HSV로 돌리면 밝기가 같이 틀어진다).
+float3 LinearToOklab(float3 c)
 {
-    float w = max(fwidth(x), 1e-5);
-    return saturate((x - edge) / w + 0.5);
+    float3 lms = float3(dot(c, float3(0.4122214708, 0.5363325363, 0.0514459929)),
+                        dot(c, float3(0.2119034982, 0.6806995451, 0.1073969566)),
+                        dot(c, float3(0.0883024619, 0.2817188376, 0.6299787005)));
+    lms = sign(lms) * pow(abs(lms), 1.0 / 3.0);
+    return float3(dot(lms, float3(0.2104542553, 0.7936177850, -0.0040720468)),
+                  dot(lms, float3(1.9779984951, -2.4285922050, 0.4505937099)),
+                  dot(lms, float3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+float3 OklabToLinear(float3 lab)
+{
+    float3 lms = float3(lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z,
+                        lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z,
+                        lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z);
+    lms = lms * lms * lms;
+    return float3(dot(lms, float3(4.0767416621, -3.3077115913, 0.2309699292)),
+                  dot(lms, float3(-1.2684380046, 2.6097574011, -0.3413193965)),
+                  dot(lms, float3(-0.0041960863, -0.7034186147, 1.7076147010)));
 }
 
-// ── s1 툰 셰이딩 ────────────────────────────────────────────────
-// 2: 그늘색 = (기본색 × tint)의 HSV 채도 ×1.18 + 기본색 색상(명도 1) × tint × 0.05
-float3 ShadowColor(float3 base, float3 tint)
+// 명암 단계의 기본색: OKLab에서 색상을 angle(rad)만큼 돌리고 채도를 chroma배 한 뒤, 따뜻한/차가운 색을 조금 더한다.
+//   angle > 0 = 따뜻한 쪽(색상각 75°, 주황~노랑)으로, angle < 0 = 차가운 쪽(255°, 파랑)으로.
+//   회전량에 sin(목표까지의 각)을 곱한다 → 목표의 정반대 색에서 방향이 뒤집히는 불연속이 없고 색상 순서가 바뀌지 않는다.
+//   채도가 낮은 색(돌·벽·껍질·피부)은 색상이 불안정하므로 회전을 줄인다.
+//   채도 배율도 채도가 낮은 색에는 걸지 않는다 (크림색 벽의 누런 기를 키우지 않게).
+//   tint > 0 = 따뜻한 색, < 0 = 차가운 색을 (a, b)에 더한다. 채도가 낮은 색에는 전부, 진한 색에는 15%만 —
+//   크림색 벽의 그늘이 차가운 회색이 되는 것은 이 값 덕이다. 진한 색은 회전이 이미 색상을 옮겼고,
+//   더 더하면 빨강이 분홍으로 넘어간다.
+static const float2 kWarmDir = float2(0.25882, 0.96593);   // 색상각 75°의 단위 벡터 (a, b)
+float3 BandColor(float3 lab, float angle, float chroma, float tint)
 {
-    float3 s = base * tint;
-    float v = max(max(s.r, s.g), s.b);
-    s = max(v - (v - s) * 1.18, 0);                       // 색상·명도 그대로, 채도만 ×1.18
-    float m = max(max(base.r, base.g), max(base.b, 1e-4));
-    return s + (base / m) * tint * 0.05;
+    float C = length(lab.yz);
+    float2 u = lab.yz / max(C, 1e-5);
+    float k = smoothstep(0.01, 0.05, C);
+    float sn, cs;
+    sincos(angle * (u.x * kWarmDir.y - u.y * kWarmDir.x) * k, sn, cs);
+    float2 ab = float2(lab.y * cs - lab.z * sn, lab.y * sn + lab.z * cs) * lerp(1.0, chroma, k);
+    ab += kWarmDir * (tint * (1.0 - 0.85 * k));
+    float3 rgb = OklabToLinear(float3(lab.x, ab));
+    // sRGB 밖으로 나가면 같은 밝기의 회색 쪽으로 당겨 맞춘다 (그냥 자르면 색상이 틀어진다)
+    float g = lab.x * lab.x * lab.x;
+    float mn = min(rgb.r, min(rgb.g, rgb.b));
+    if (mn < 0)
+        rgb = lerp(g.xxx, rgb, g / (g - mn));
+    return max(rgb, 0);
 }
 
-struct ToonOut
+// 폭을 가진 경계 (명암 단계 사이의 부드러운 전이). 폭 = soft. 1픽셀 계단이 생기지 않게 화면 미분의 절반 이상으로 하되,
+// 미분은 물체 윤곽에서 튀므로 soft의 3배에서 자른다.
+float SoftStep(float edge, float soft, float x)
+{
+    soft = max(soft, 1e-4);
+    float w = min(max(soft, 0.5 * fwidth(x)), 3.0 * soft);
+    return smoothstep(edge - w, edge + w, x);
+}
+
+// ── 회화풍 툰 ───────────────────────────────────────────────────
+// 계산은 사실적, 표현은 단계적:
+//   sh = 픽셀 안 표본 중 햇빛이 닿는 비율 (레이 트레이싱 또는 그림자 맵), ao = 실제 기하로 계산한 가림 (1 = 트임)
+// 명암 3단 — 세 단계의 차이는 얹히는 햇빛의 양이다:
+//   그늘 = 환경광만 / 중간 = 환경광 + 햇빛 35% / 빛 = 환경광 80% + 햇빛 전부.
+//   빛값 = 해 세기 × ndl + 환경광 × AO. 경계는 bandT1(그늘↔중간)과 bandT1 + bandT2Scale × 해 세기(중간↔빛).
+//   표본별로 단계를 정한 뒤 sh로 섞는다 → 드리운 그림자의 가장자리에 중간색 띠가 끼지 않는다.
+// 환경광은 색을 가진 빛이다: 위를 보는 면은 하늘색(차가움), 아래를 보는 면은 지면에서 되비친 색(따뜻함).
+//   환경광의 색은 옅게 둔다. 진하게 하면 빛을 곱하는 방식이라 진한 빨강·노랑이 그늘에서 탁해진다.
+//   차가운 그늘의 대부분은 아래의 색상 이동(BandColor)이 만든다 — 색상만 옮기므로 채도와 밝기가 유지된다.
+//   AO는 환경광을 넓은 구간에서 천천히 줄인다 (예전의 좁은 "AO 띠"는 없앴다).
+// 단계마다 기본색의 색상·채도를 옮긴다 (BandColor): 빛은 따뜻한 쪽, 그늘은 차가운 쪽, 채도는 명암 경계(중간)에서 가장 높다.
+struct PaintOut
 {
     float3 color;
-    float3 deep;     // AO 띠에 쓰일 깊은 그늘색 = 그늘색 × (0.45 + 0.45 tint)
-    float  lit;
+    float  lit;       // 빛 단계 가중치
+    float  mid;       // 중간 단계 이상 가중치
+    float3 ambient;   // 환경광 (확인용)
+    float3 bleed;     // 주변 물체 색에서 온 빛 (확인용)
+    float  through;   // 잎을 비쳐 드는 빛의 양 (확인용)
 };
 
-// 계산은 사실적, 표현은 이산적:
-//   sh = 픽셀 안 표본(4개) 중 햇빛이 닿는 비율 (표본마다 0/1, 레이 트레이싱 또는 그림자 맵 한 번 비교)
-//   ao = 실제 기하로 계산한 가림 (1 = 트임)
-// 1: 명암 2단 — 표본마다 빛값(태양 × ndl × 그림자 + 하늘빛 × AO)을 0.40에서 딱 끊는다 (면 안은 평탄).
-//    픽셀 값 = 끊은 결과의 표본 평균 → 경계 픽셀 한 줄만 사이값 (앨리어싱 없음, 반그림자 없음).
-// 5: 림 — 빛 받는 면 가장자리(Facing 0.72)만, 색 = 기본색 × (1.45, 1.3, 1.05)
-ToonOut ToonShadeEx(float3 base, float3 tint, float3 N, float3 wp, float rimStrength, float sh, float ao = 1.0)
+// underground = 큐브에 잘린 단면·땅속 옆면: 림과 지면 반사광을 받지 않는다.
+// bleed = AO 레이가 맞은 주변 물체들의 평균색 (안 맞은 레이는 0으로 셈 → 가려진 만큼만 들어온다).
+// brush = 붓결 값 × 재질 세기 (-1 ~ +1). 밝은 자국은 조금 더 밝고 진하고 따뜻하게, 어두운 자국은 그 반대로 칠하고,
+//         명암 경계도 같은 값으로 흔든다 → 경계선이 붓으로 그은 듯 들쭉날쭉해진다. 변화량은 작게 묶어 둔다.
+PaintOut PainterShade(float3 base, GpuMaterial m, float3 N, float3 wp, bool underground, float sh, float ao, float3 bleed, float brush)
 {
+    float rimStrength = underground ? 0.0 : m.rimStrength;
     float3 V = normalize(gFrame.cameraPos - wp);
     float ndl = saturate(dot(N, -gFrame.sunDir));
-    float sky = gFrame.ambient * ao;
-    float litSun = AAStep(0.40, gFrame.sunIntensity * ndl + sky);   // 표본에 햇빛이 닿을 때
-    float litShadow = AAStep(0.40, sky);                             // 표본이 그림자 속일 때
-    float lit = lerp(litShadow, litSun, sh);
+    float S = gFrame.sunIntensity;
 
-    float3 shade = ShadowColor(base, tint) * gFrame.shadeColor;
-    float3 c = lerp(shade, base * gFrame.litColor, lit);
+    // 단계 가중치
+    float soft = max(m.bandSoftness, 0.05);
+    float s1 = gFrame.bandSoft1 * S * soft, s2 = gFrame.bandSoft2 * S * soft;
+    float T2 = gFrame.bandT1 + gFrame.bandT2Scale * S;
+    float L0 = gFrame.ambient * ao;   // 그림자 속 표본의 빛값
+    float L1 = S * ndl + L0 + brush * 0.03 * S;   // 햇빛이 닿는 표본의 빛값 (+ 붓결로 경계를 흔듦)
+    float wMid = lerp(SoftStep(gFrame.bandT1, s1, L0), SoftStep(gFrame.bandT1, s1, L1), sh);
+    float wLit = min(lerp(SoftStep(T2, s2, L0), SoftStep(T2, s2, L1), sh), wMid);
 
+    // 빛: 환경광(방향에 따라 하늘색 ↔ 지면색, AO로 부드럽게 줄어듦)과 해
+    float3 E = lerp(gFrame.ambientGround, gFrame.ambientSky, N.y * 0.5 + 0.5) * gFrame.shadeColor;
+    E *= lerp(1.0 - 0.40 * m.aoStrength, 1.0, smoothstep(0.15, 0.85, ao));
+    float3 sun = gFrame.litColor * gFrame.sunEnergy;
+    // 지면에서 되비친 빛: 그 자리 지면 색 지도의 색조(풀밭 = 올리브, 흙길 = 갈색)를 햇빛에 입혀, 아래·옆을 보는 면에 얹는다.
+    // 지면에 가까울수록 세다. 해가 낮으면 약해진다.
+    if (!underground)
+    {
+        float3 hue = (GroundHue(wp.xz) + GroundHue(wp.xz + float2(0.7, 0)) + GroundHue(wp.xz - float2(0.7, 0)) +
+                      GroundHue(wp.xz + float2(0, 0.7)) + GroundHue(wp.xz - float2(0, 0.7))) * 0.2;
+        float w = saturate(0.5 - 0.5 * N.y) * exp(-max(wp.y - TerrainHeight(wp.xz), 0.0) / 1.2) * saturate(-gFrame.sunDir.y * 2.0);
+        E += hue * gFrame.litColor * (gFrame.bounceStrength * w * gFrame.dayFactor);
+    }
+    // 주변 물체 색: 가려진 방향에서는 검은색이 아니라 그 물체가 되비친 빛이 들어온다 (빨간 지붕 밑 벽은 붉은 기, 풀 옆 돌은 초록 기).
+    // 그 물체가 받는 빛은 환경광 평균 + 햇빛 일부로 어림한다. 그늘 속 물체도 밝게 치는 오차가 있어 환경광 밝기의 30%에서 자른다.
+    float3 bleedLight = 0;
+    {
+        float3 received = 0.5 * (gFrame.ambientSky + gFrame.ambientGround) * gFrame.shadeColor
+                        + gFrame.litColor * (gFrame.sunEnergy * 0.4 * gFrame.dayFactor);
+        bleedLight = bleed * received * gFrame.bleedStrength;
+        bleedLight *= min(1.0, 0.30 * dot(E, kLuma) / max(dot(bleedLight, kLuma), 1e-4));
+        E += bleedLight;
+    }
+    // 재질 그늘 색조: 밝기를 뺀 색 성분만 쓴다 (벽 그늘의 보랏빛, 피부 그늘의 분홍이 여기서 나온다).
+    // 식물은 15%만 — 세게 걸면 풀 그늘이 청록으로 넘어간다. 그 밖은 35%.
+    float3 tint = lerp(1.0.xxx, m.shadowTint / max(dot(m.shadowTint, kLuma), 1e-3), (m.flags & MATERIAL_THIN) ? 0.15 : 0.35);
+
+    // 단계별 기본색 (색상·채도 이동)
+    float3 lab = LinearToOklab(base);
+    lab.x *= 1.0 + 0.035 * brush;                    // 붓결: 밝기 ±3.5%
+    float bc = 1.0 + 0.10 * brush, ba = 0.07 * brush;   // 채도 ±10%, 색상 ±4°
+    float3 aShade = BandColor(lab, -m.hueShiftShade + ba, 1.20 * gFrame.vivid * bc, -0.060);
+    float3 aMid   = BandColor(lab, 0.5 * (m.hueShiftLit - m.hueShiftShade) + ba, 1.25 * gFrame.vivid * bc, -0.018);
+    float3 aLit   = BandColor(lab, m.hueShiftLit + ba, 1.10 * gFrame.vivid * bc, 0.015);
+
+    // 바닥값: 아주 어두운 기본색(풀 아래 흙)이 그늘에서 검게 죽지 않게, 기본색의 색상만 가진 옅은 빛을 더한다 (s1 규칙 2에서 가져옴)
+    float3 lift = base / max(max(base.r, base.g), max(base.b, 1e-4)) * E * 0.04;
+
+    float3 cShade = aShade * E * tint + lift;
+    float3 cMid   = aMid * (E * lerp(1.0.xxx, tint, 0.5) + sun * 0.35) + lift * 0.5;
+    float3 cLit   = aLit * (E * 0.80 + sun);
+    float3 c = cShade * (1.0 - wMid) + cMid * (wMid - wLit) + cLit * wLit;
+
+    // 잎을 비쳐 드는 빛 (식물): 해가 잎 뒤에 있고 실제로 보이면, 해를 등진 면이 노랑 연두로 밝아진다 → 수관 가장자리가 빛난다.
+    // DICE의 근사식: 법선 쪽으로 조금 휜 빛 방향과 시선이 마주 볼수록 밝다. sh = 해 쪽으로 쏜 레이의 결과.
+    float through = 0;
+    if (m.translucency > 0)
+    {
+        float3 Lw = -gFrame.sunDir;
+        through = pow(saturate(dot(V, -normalize(Lw + N * 0.35))), 3.0) * saturate(-dot(N, Lw) * 3.0)
+                * sh * m.translucency * gFrame.dayFactor;
+        c += aLit * sun * (through * 1.6);
+    }
+
+    // 림: 빛 단계의 가장자리에 햇빛을 더 얹는다
     float facing = 1.0 - saturate(abs(dot(N, V)));
-    float rim = AAStep(0.72, facing) * lit * rimStrength;
-    c = lerp(c, base * float3(1.45, 1.3, 1.05) * gFrame.litColor / float3(1.07, 1.0, 0.90), rim);
+    float rim = smoothstep(0.66, 0.78, facing) * wLit * rimStrength;
+    c = lerp(c, cLit * float3(1.38, 1.28, 1.08), rim);
 
-    ToonOut o;
+    PaintOut o;
     o.color = c;
-    o.deep = shade * (0.45 + 0.45 * tint);
-    o.lit = lit;
+    o.lit = wLit;
+    o.mid = wMid;
+    o.ambient = E;
+    o.bleed = bleedLight;
+    o.through = through;
     return o;
 }
 
 // ── G버퍼 (본 패스 출력) ────────────────────────────────────────
 struct GBufferOut
 {
-    float4 albedo   : SV_Target0;   // 기본색 (발광은 세기까지 곱함)
+    float4 albedo   : SV_Target0;   // 기본색 (발광은 세기까지 곱함). a = 물체 좌표 붓결 값 (MakeGBuffer 참고)
     float4 normal   : SV_Target1;   // 조명 법선
-    uint   material : SV_Target2;   // (재질 + 1) | 종류 << 16
+    uint   material : SV_Target2;   // (재질 + 1) | 종류 << 16 | 물체 번호 << 18
 };
-GBufferOut MakeGBuffer(float3 albedo, float3 N, uint materialId, uint kind)
+// objectId: 물체(인스턴스)마다 다른 14비트 값. 외곽선 패스가 같은 재질의 이웃 물체를 구분한다 (지형·물 = 0).
+// localBrush: 붓결을 물체 좌표에서 미리 계산해 넘길 때 0 ~ 0.9 (뼈대 캐릭터 — 무늬가 몸에 붙어 움직여야 한다).
+//             1 = 툰 결정 패스가 세계 좌표로 계산한다 (고정된 물체).
+GBufferOut MakeGBuffer(float3 albedo, float3 N, uint materialId, uint kind, uint objectId = 0, float localBrush = 1.0)
 {
     GBufferOut o;
-    o.albedo = float4(albedo, 1);
+    o.albedo = float4(albedo, localBrush);
     o.normal = float4(normalize(N), 0);
-    o.material = (materialId + 1) | (kind << 16);
+    o.material = (materialId + 1) | (kind << 16) | (objectId << 18);
     return o;
 }
 

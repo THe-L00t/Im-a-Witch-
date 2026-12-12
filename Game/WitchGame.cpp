@@ -28,6 +28,13 @@ namespace witch
             m.noiseStretch = { 1, 1, 1 };
             m.noiseScale = 1.0f;
             m.aoDistance = 0.9f;
+            m.hueShiftLit = XMConvertToRadians(10.0f);     // 회화풍 툰: 색상 이동은 소품과 같게
+            m.hueShiftShade = XMConvertToRadians(10.0f);
+            m.bandSoftness = 0.5f;                         // 인물은 명암 경계를 더 또렷하게 (전이 폭 절반)
+            m.bounceColor = m.baseColor;
+            m.brushScale = 6.0f;                           // 붓결은 약하게 (0.3), 물체 좌표에 붙는다
+            m.brushAmount = 0.3f;
+            m.baseColor3 = m.baseColor;
             return m;
         }
     }
@@ -80,9 +87,23 @@ namespace witch
         m_renderer.debugView = uint32_t(CommandLine::GetNumber(L"--debug-view", 0));
         m_renderer.aoRays = uint32_t(CommandLine::GetNumber(L"--ao-rays", m_renderer.aoRays));
         m_renderer.useRayTracing = !CommandLine::Has(L"--no-rt");
+        m_renderer.outlineCrease = !CommandLine::Has(L"--no-crease");   // 안쪽 모서리 선 끄기 (비교용)
+        // 셰이더 조정용: 기본값을 바꾸지 않고 시험한다
+        m_renderer.vividOverride = float(CommandLine::GetNumber(L"--vivid", -1.0));
+        m_renderer.sunEnergyOverride = float(CommandLine::GetNumber(L"--sun-energy", -1.0));
+        m_renderer.ambientScale = float(CommandLine::GetNumber(L"--amb-scale", 1.0));
+        m_renderer.bandT2Scale = float(CommandLine::GetNumber(L"--band-t2", m_renderer.bandT2Scale));
+        m_renderer.bandSoft1 = float(CommandLine::GetNumber(L"--band-soft1", m_renderer.bandSoft1));
+        m_renderer.bandSoft2 = float(CommandLine::GetNumber(L"--band-soft2", m_renderer.bandSoft2));
+        m_renderer.sunSoftDeg = float(CommandLine::GetNumber(L"--sun-soft", m_renderer.sunSoftDeg));
+        m_renderer.bounceStrength = float(CommandLine::GetNumber(L"--bounce", m_renderer.bounceStrength));
+        m_renderer.bleedStrength = float(CommandLine::GetNumber(L"--bleed", m_renderer.bleedStrength));
         m_beamOverride = float(CommandLine::GetNumber(L"--beams", -1.0));   // 빛 기둥 세기 고정 (시험용, -1 = 숲 연출대로)   // 대체 경로(그림자 맵 + 화면공간 AO) 확인용
         m_camera.targetHeight = float(CommandLine::GetNumber(L"--target-height", m_camera.targetHeight));
         if (CommandLine::Has(L"--yaw-deg")) m_camera.SetYawDegrees(float(CommandLine::GetNumber(L"--yaw-deg", 0)));
+        const std::wstring look = CommandLine::Get(L"--look");   // 근접 캡처: 바라보는 점을 큐브 중심에서 x,z만큼 옮김
+        if (!look.empty())
+            swscanf_s(look.c_str(), L"%f,%f", &m_camera.lookOffset.x, &m_camera.lookOffset.y);
         m_playerPos = { m_world.witchStart.x, 0, m_world.witchStart.y };
         m_playerYaw = m_world.witchYaw;
         const std::wstring pos = CommandLine::Get(L"--pos");

@@ -1,13 +1,16 @@
 // Renderer.h — 디오라마 큐브 렌더러.
 //
-// 프레임 순서 (셰이딩 기준: 기획/목업/셰이딩목업/안내.md, s1_src/lib4.py toon(), post_s1.py):
+// 프레임 순서 (셰이딩 기준: 기술/회화풍_셰이딩_계획.md. 마무리 보정만 post_s1.py):
 //   1. 보이는 인스턴스 모으기 (큐브와 겹치는 격자 칸만) → 메시·재질별로 묶어 업로드 영역에 행렬 기록.
 //      뼈대 캐릭터는 뼈 행렬도 업로드 영역에 쓰고 부위마다 한 번씩 그린다.
 //   2. 그림자: 해(밤에는 달) 방향 직교 그림자 맵 하나. 큐브 범위에 딱 맞추고 텍셀 단위로 고정해 떨림 없음
-//   3. 본 패스: 색(HDR) + 깊은 그늘색(AO 띠용) 두 타깃.
-//      지형 윗면 → 큐브 옆면 단면 벽(물층 포함) → 수면 → 인스턴스·캐릭터 → 외곽선(집·소품·인물만)
+//   3. 본 패스 = G버퍼 (기본색, 조명 법선, 재질 번호·종류·물체 번호).
+//      지형 윗면 → 큐브 옆면 단면 벽(물층 포함) → 수면 → 인스턴스·캐릭터
 //      모든 픽셀은 큐브 밖이면 버린다. 닫힌 고체는 잘린 자리에 뒷면을 단면색으로 칠해 단면을 채운다.
-//   4. AO(화면공간) → 합성(하늘·AO 띠, 표시 공간) → 블룸(1/4) → 마무리 보정(분할톤·리프트·비네트) → 백버퍼
+//   4. 가시성(그림자·AO·주변 물체 색: 레이 트레이싱, 없으면 그림자 맵 + 화면공간 AO) → 잡음 제거 3번
+//      → 툰 결정(회화풍 툰: 명암 3단, 색을 가진 환경광, 색상 이동, 붓결)
+//      → 외곽선(집·소품·인물만, G버퍼에서 가장자리를 찾아 긋는 화면 패스. 역방향 껍질은 쓰지 않는다) → 빛 기둥
+//   5. 합성(하늘, 표시 공간) → 블룸(1/4) → 마무리 보정(분할톤·리프트·비네트) → 백버퍼
 #pragma once
 
 #include "../Core/Common.h"
@@ -32,6 +35,11 @@ namespace witch
         DirectX::XMFLOAT3 shadeColor{ 1, 1, 1 };     // 그늘 쪽 곱
         DirectX::XMFLOAT3 skyTop{ 0.24f, 0.38f, 0.72f }, skyMid{ 0.6f, 0.69f, 0.85f }, skyBottom{ 0.88f, 0.78f, 0.68f };
         float             dayFactor = 1.0f;
+        // 회화풍 툰: 환경광은 색을 가진 빛 (세기 포함). 위를 보는 면 = 하늘빛, 아래를 보는 면 = 지면에서 되비친 빛.
+        DirectX::XMFLOAT3 ambientSky{ 0.688f, 0.728f, 0.80f };      // (0.86, 0.91, 1.00) × 0.80
+        DirectX::XMFLOAT3 ambientGround{ 0.55f, 0.506f, 0.44f };    // (1.00, 0.92, 0.80) × 0.55
+        float             sunEnergy = 0.50f;   // 빛 단계에 얹히는 햇빛의 양 (환경광 대비)
+        float             vivid = 1.20f;       // 전체 채도 배율
     };
 
     struct ModelPart
@@ -86,10 +94,20 @@ namespace witch
         // Device::BeginFrame이 연 명령 목록에 한 프레임을 기록한다 (백버퍼까지).
         void Render(ID3D12GraphicsCommandList* cl, const SceneView& view);
         const RenderStats& Stats() const { return m_stats; }
-        uint32_t debugView = 0;   // 0 보통, 1 AO, 2 AO 띠, 3 그림자
+        uint32_t debugView = 0;   // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 10 외곽선 마스크, 11 외곽선 끔
         uint32_t aoRays = 16;     // 픽셀당 AO 레이 (레이 트레이싱일 때)
         bool     useRayTracing = true;   // 지원되면 레이 트레이싱 가시성 (false = 그림자 맵 + 화면공간 AO)
         float    beamStrength = 1.0f;    // 숲 빛 기둥 세기 (게임이 숲 연출에 따라 정함, 0 = 끔)
+        bool     outlineCrease = true;   // 안쪽 모서리에도 외곽선 (false = 물체 사이 선만)
+        // 명암 단계 (회화풍 툰): 경계와 전이 폭
+        float    bandT1 = 0.40f;         // 그늘↔중간 경계의 빛값
+        float    bandT2Scale = 0.44f;    // 중간↔빛 경계 = bandT1 + bandT2Scale × 해 세기 (낮: ndl 0.58)
+        float    bandSoft1 = 0.06f, bandSoft2 = 0.10f;   // 전이 폭 (ndl 단위)
+        float    sunSoftDeg = 1.2f;      // 해의 겉보기 반지름(도): 클수록 드리운 그림자의 가장자리가 넓게 번진다
+        float    bounceStrength = 0.35f; // 지면에서 되비친 빛의 세기
+        float    bleedStrength = 1.0f;   // 주변 물체 색 반사의 세기
+        // 조정용 덮어쓰기 (음수 = 조명 값 그대로)
+        float    vividOverride = -1.0f, sunEnergyOverride = -1.0f, ambientScale = 1.0f;
         size_t   BeamCount() const { return m_shafts.BeamCount(); }
         float    CanopyClosure() const { return m_shafts.CanopyClosure(); }
         bool     RayTracingActive() const { return m_rt; }
@@ -120,14 +138,15 @@ namespace witch
         void ComputeShadowMatrix(const SceneView& view, DirectX::XMFLOAT4X4& out, float& texelWorld) const;
         void DrawBatches(ID3D12GraphicsCommandList* cl, bool shadowPass);
         void DrawTerrain(ID3D12GraphicsCommandList* cl, bool shadowPass);
+        // dst2·source2: 두 타깃에 함께 쓰는 패스 (가시성 + 주변 물체 색)
         void FullscreenPass(ID3D12GraphicsCommandList* cl, ID3D12PipelineState* pso, Target& dst,
-                            uint32_t source = 0, uint32_t pass = 0);
+                            uint32_t source = 0, uint32_t pass = 0, Target* dst2 = nullptr, uint32_t source2 = 0);
 
         rhi::Device* m_device = nullptr;
         ComPtr<ID3D12RootSignature> m_rootSignature;
-        ComPtr<ID3D12PipelineState> m_psoMesh, m_psoMeshSolid, m_psoOutline, m_psoShadow,
+        ComPtr<ID3D12PipelineState> m_psoMesh, m_psoMeshSolid, m_psoShadow,
                                     m_psoTerrain, m_psoTerrainShadow, m_psoSection, m_psoWater,
-                                    m_psoVisRT, m_psoVisRaster, m_psoDenoise, m_psoResolve, m_psoGapMap, m_psoBeam,
+                                    m_psoVisRT, m_psoVisRaster, m_psoDenoise, m_psoResolve, m_psoEdge, m_psoGapMap, m_psoBeam,
                                     m_psoComposite, m_psoBright, m_psoBlur, m_psoFinal;
 
         MeshPool                       m_meshPool;
@@ -140,6 +159,7 @@ namespace witch
         // 렌더 타깃
         Target m_gAlbedo, m_gNormal, m_gMaterial;     // G버퍼
         Target m_visA, m_visB;                       // 가시성 (그림자, AO) — 잡음 제거 주고받기
+        Target m_bleedA, m_bleedB;                   // 주변 물체 색 — 가시성과 함께 쓰고 함께 거른다
         Target m_hdr, m_display, m_bloomA, m_bloomB;
         Target m_gapMap;                             // 틈 지도 128×128 (빛 기둥 자리 찾기)
         LightShafts m_shafts;

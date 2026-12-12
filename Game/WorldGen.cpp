@@ -155,14 +155,33 @@ namespace witch
             m.noiseStretch = { 1, 1, 1 };
             m.noiseScale = 3.0f;
             m.texMode = TEX_FLAT;
+            // 색상 이동 최대각 (회화풍 툰): 식물은 빛 10° / 그늘 12°, 그 밖은 10° / 10°
+            const bool plant = (flags & MATERIAL_THIN) != 0;
+            m.hueShiftLit = XMConvertToRadians(10.0f);
+            m.hueShiftShade = XMConvertToRadians(plant ? 12.0f : 10.0f);
+            m.bandSoftness = 1.0f;
+            m.bounceColor = m.baseColor;   // 주변에 되비치는 색. 정점색으로 칠하는 식물은 아래에서 따로 넣는다
+            // 붓결: 식물은 약하게 (풀잎·잎 하나하나의 색 변화가 이미 있다)
+            m.brushScale = 3.0f;
+            m.brushAmount = plant ? 0.6f : 1.0f;
+            m.baseColor3 = m.baseColor;
+            m.patchSoftness = 0.02f;
+            m.warp = 0.35f;
             return m;
         }
-        gpu::GpuMaterial Noise3(gpu::GpuMaterial m, uint32_t hex2, float scale, XMFLOAT3 stretch = { 1, 1, 1 })
+        // 불규칙 색면: 기본색·hex2가 얼룩으로 섞이고, hex3(0 = 없음)이 드문드문 얹힌다
+        gpu::GpuMaterial Noise3(gpu::GpuMaterial m, uint32_t hex2, float scale, XMFLOAT3 stretch = { 1, 1, 1 }, uint32_t hex3 = 0, float accent = 0.5f)
         {
             m.texMode = TEX_NOISE3;
             m.baseColor2 = Lin(hex2);
             m.noiseScale = scale;
             m.noiseStretch = stretch;
+            m.bounceColor = MixC(m.baseColor, m.baseColor2, 0.5f);
+            if (hex3)
+            {
+                m.baseColor3 = Lin(hex3);
+                m.accent = accent;
+            }
             return m;
         }
         gpu::GpuMaterial Outline(gpu::GpuMaterial m, uint32_t hex) { m.flags |= MATERIAL_OUTLINE; m.outlineColor = Lin(hex); return m; }
@@ -271,26 +290,37 @@ namespace witch
         gpu::GpuMaterial m;
         // AO 거리 = 목업 재질의 AO 노드 Distance (grass 0.22, herb 0.15, leaf 0.7, litter 0.2, bark 0.5)
         m = Toon(0xFFFFFF, kTintGreen, MATERIAL_THIN, 0.18f, 0.55f); m.normalUpBlend = 0.8f; m.aoDistance = 0.22f;
+        m.bounceColor = Lin(0x78944A);   // 풀: 정점색(종별 초록)의 대략 평균
+        m.brushScale = 5.0f;             // 붓자국 20cm: 한 자국이 풀 여러 포기에 걸친다
+        m.veinStrength = 0.5f; m.veinCount = 0.0f; m.variation = 1.0f; m.translucency = 0.3f;   // 풀잎: 주맥(용골선)만
         const uint32_t matGrass = r.AddMaterial(m);
         m = Toon(0xFFFFFF, kTintHerb, MATERIAL_THIN, 0.2f, 0.5f); m.normalUpBlend = 0.5f; m.backColor = Lin(0xE6EAC6); m.backMix = 0.15f; m.aoDistance = 0.15f;
+        m.hueShiftLit *= 0.5f; m.hueShiftShade *= 0.5f;   // 꽃: 꽃색이 종의 정체성이라 색상 이동을 절반으로
+        m.bounceColor = Lin(0x9AAF70);   // 꽃·풀꽃: 잎과 꽃이 섞인 연한 초록
+        m.veinStrength = 0.5f; m.veinCount = 5.0f; m.variation = 1.0f; m.translucency = 0.4f;
         const uint32_t matHerb = r.AddMaterial(m);
         m = Toon(0xFFFFFF, kTintGreen, MATERIAL_THIN, 0.25f, 0.7f); m.backColor = Lin(0xB9C78E); m.backMix = 0.45f; m.aoDistance = 0.7f;
+        m.bounceColor = Lin(0x5B7633);   // 참나무 잎
+        m.brushScale = 4.0f;
+        m.veinStrength = 0.6f; m.veinCount = 7.0f; m.variation = 1.0f; m.translucency = 0.6f;   // 주맥 + 측맥 7쌍
         const uint32_t matLeaf = r.AddMaterial(m);
         m = Toon(0xFFFFFF, kTintEarth, MATERIAL_THIN, 0.0f, 0.5f); m.normalUpBlend = 0.85f; m.aoDistance = 0.2f;
+        m.bounceColor = Lin(0x8C6E4A);   // 낙엽
+        m.veinStrength = 0.4f; m.veinCount = 6.0f; m.variation = 1.0f;
         const uint32_t matLitter = r.AddMaterial(m);
-        m = Noise3(Toon(0x5C5146, kTintBark, MATERIAL_SOLID, 0.35f, 0.5f), 0x83786A, 7.0f, { 4, 0.5f, 4 });
+        m = Noise3(Toon(0x5C5146, kTintBark, MATERIAL_SOLID, 0.35f, 0.5f), 0x83786A, 7.0f, { 4, 0.5f, 4 }, 0x6E7354, 0.45f);   // 셋째 색 = 이끼빛
         m.sectionColor = Lin(0xD0AA80);   // 잘린 나무 속 (나이테 색)
         m.aoDistance = 0.5f;
         const uint32_t matBark = r.AddMaterial(m);
-        const uint32_t matStone = r.AddMaterial(Outline(Noise3(Toon(0xB1A594, kTintStone, MATERIAL_SOLID), 0x958A7C, 4.0f), 0x544C44));
-        const uint32_t matStone2 = r.AddMaterial(Outline(Noise3(Toon(0x8C847A, kTintStone, MATERIAL_SOLID), 0x756E66, 4.0f), 0x46403A));
-        const uint32_t matPath = r.AddMaterial(Outline(Noise3(Toon(0xCDBBA0, { 0.64f, 0.62f, 0.82f }, MATERIAL_SOLID), 0xB9A487, 5.0f), 0x6A5A47));
-        m = Outline(Noise3(Toon(0xEADBC4, kTintWall, MATERIAL_SOLID), 0xDCC8AE, 2.0f), 0x6E5847); m.sectionColor = Lin(0xB58E8B);
+        const uint32_t matStone = r.AddMaterial(Outline(Noise3(Toon(0xB1A594, kTintStone, MATERIAL_SOLID), 0x958A7C, 4.0f, { 1, 1, 1 }, 0x9C9C76), 0x544C44));   // 이끼 낀 황토빛
+        const uint32_t matStone2 = r.AddMaterial(Outline(Noise3(Toon(0x8C847A, kTintStone, MATERIAL_SOLID), 0x756E66, 4.0f, { 1, 1, 1 }, 0x7C7488), 0x46403A));   // 보랏빛 회색
+        const uint32_t matPath = r.AddMaterial(Outline(Noise3(Toon(0xCDBBA0, { 0.64f, 0.62f, 0.82f }, MATERIAL_SOLID), 0xB9A487, 5.0f, { 1, 1, 1 }, 0xC9A690), 0x6A5A47));   // 분홍빛 돌
+        m = Outline(Noise3(Toon(0xEADBC4, kTintWall, MATERIAL_SOLID), 0xDCC8AE, 2.0f, { 1, 1, 1 }, 0xE8CDBE, 0.25f), 0x6E5847); m.sectionColor = Lin(0xB58E8B);
         const uint32_t matWall = r.AddMaterial(m);
-        const uint32_t matBeam = r.AddMaterial(Outline(Toon(0x5B4235, kTintEarth, MATERIAL_SOLID), 0x33241D));
-        const uint32_t matRoof = r.AddMaterial(Outline(Toon(0xB9786A, kTintRoof, MATERIAL_SOLID), 0x5E3631));
-        const uint32_t matRoof2 = r.AddMaterial(Outline(Toon(0xA56A5E, kTintRoof, MATERIAL_SOLID), 0x55302C));
-        const uint32_t matWood = r.AddMaterial(Outline(Noise3(Toon(0x8A6450, kTintEarth, MATERIAL_SOLID), 0x76523F, 3.0f, { 1, 8, 1 }), 0x3E2A21));
+        const uint32_t matBeam = r.AddMaterial(Outline(Noise3(Toon(0x5B4235, kTintEarth, MATERIAL_SOLID), 0x6A4E3E, 3.0f, { 1, 6, 1 }), 0x33241D));
+        const uint32_t matRoof = r.AddMaterial(Outline(Noise3(Toon(0xB9786A, kTintRoof, MATERIAL_SOLID), 0xC28672, 3.0f, { 1, 1, 1 }, 0xA8695F, 0.3f), 0x5E3631));
+        const uint32_t matRoof2 = r.AddMaterial(Outline(Noise3(Toon(0xA56A5E, kTintRoof, MATERIAL_SOLID), 0xB07566, 3.0f, { 1, 1, 1 }, 0x94605A, 0.3f), 0x55302C));
+        const uint32_t matWood = r.AddMaterial(Outline(Noise3(Toon(0x8A6450, kTintEarth, MATERIAL_SOLID), 0x76523F, 3.0f, { 1, 8, 1 }, 0x84705F), 0x3E2A21));   // 바랜 회갈색
         m = Outline(Toon(0xFFD9A0, kTintCool, MATERIAL_SOLID | MATERIAL_EMISSIVE), 0x6E4A2A); m.emissive = 2.5f;
         const uint32_t matGlass = r.AddMaterial(m);
         const uint32_t matStalk = r.AddMaterial(Outline(Toon(0xF1E8DC, kTintWhite, MATERIAL_SOLID), 0x7A6E66));

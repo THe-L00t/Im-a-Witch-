@@ -98,6 +98,7 @@
     <None Include="..\Shaders\Common.hlsli" />
     <None Include="..\Shaders\Lighting.hlsl" />
     <None Include="..\Shaders\Mesh.hlsl" />
+    <None Include="..\Shaders\Outline.hlsl" />
     <None Include="..\Shaders\Post.hlsl" />
     <None Include="..\Shaders\Terrain.hlsl" />
     <None Include="..\tools\compile_shaders.cmd" />

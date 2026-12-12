@@ -4,7 +4,7 @@
 //   계산: 실제 삼각형에 레이를 쏜다 (DXR 1.1 인라인 레이 트레이싱). 잎·풀잎 하나하나가 그림자와 가림을 만든다.
 //         레이는 큐브를 나가는 데서 끝난다 = 목업처럼 큐브 밖은 없는 것으로 친다.
 //         레이 트레이싱이 없는 GPU는 그림자 맵 + 화면공간 AO로 같은 값을 근사한다.
-//   표현: 셰이딩목업 s1 규칙 그대로 — 빛값 0.40에서 2단으로 끊고, AO는 0.42~0.52 띠로만.
+//   표현: 회화풍 툰 (Common.hlsli PainterShade) — 명암 3단, 부드러운 전이, 색을 가진 환경광, 단계별 색상 이동.
 #include "Common.hlsli"
 
 struct PVOut
@@ -31,7 +31,7 @@ Surface LoadSurface(int2 px)
     uint m = gm.Load(int3(px, 0));
     s.sky = m == 0;
     s.material = (m & 0xFFFF) - 1;
-    s.kind = m >> 16;
+    s.kind = (m >> 16) & 3;
     s.N = normalize(Tex(gFrame.gNormalIndex).Load(int3(px, 0)).xyz);
     s.P = PixelWorld(px);
     if (s.kind == PIXEL_SECTION)
@@ -87,12 +87,48 @@ bool Occluded(float3 o, float3 d, float tmax)
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 
-float2 PSVisibilityRT(PVOut i) : SV_Target
+// 맞은 물체의 재질 번호(TLAS InstanceID)와 거리를 돌려준다 — 주변 물체 색을 모을 때 쓴다.
+// 가장 가까운 것이 아니라 먼저 찾은 것에서 멈춘다. 가장 가까운 것을 찾게 하면 프레임당 0.8ms가 더 들고
+// 그림은 0.02%의 픽셀만 달라졌다 (2026-12-12 측정). AO 거리 안의 짧은 레이라 둘이 거의 같은 물체다.
+bool TraceHit(float3 o, float3 d, float tmax, out uint id, out float t)
+{
+    RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[gFrame.tlasIndex];
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    RayDesc r;
+    r.Origin = o;
+    r.Direction = d;
+    r.TMin = 0.0;
+    r.TMax = tmax;
+    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFF, r);
+    q.Proceed();
+    id = 0;
+    t = tmax;
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+        return false;
+    id = q.CommittedInstanceID();
+    t = q.CommittedRayT();
+    return true;
+}
+
+struct VisOut
+{
+    float2 vis   : SV_Target0;   // r = 그림자 (1 트임), g = AO (1 트임)
+    float4 bleed : SV_Target1;   // rgb = 주변 물체 색 (AO 레이가 맞은 물체들의 평균색, 안 맞은 레이는 0)
+};
+VisOut MakeVis(float sh, float ao, float3 bleed)
+{
+    VisOut o;
+    o.vis = float2(sh, ao);
+    o.bleed = float4(bleed, 0);
+    return o;
+}
+
+VisOut PSVisibilityRT(PVOut i)
 {
     int2 px = int2(i.pos.xy);
     Surface s = LoadSurface(px);
     if (s.sky || s.kind == PIXEL_UNLIT)
-        return 1;
+        return MakeVis(1, 1, 0);
     GpuMaterial m = LoadMaterial(s.material);
 
     // 자기 면에 다시 맞지 않게 법선·카메라 쪽으로 조금 띄움 (멀수록 조금 더)
@@ -100,26 +136,56 @@ float2 PSVisibilityRT(PVOut i) : SV_Target
     float eps = 0.0012 + dist * 0.00025;
     float3 o = s.P + s.N * eps + normalize(gFrame.cameraPos - s.P) * eps * 0.5;
 
-    // 그림자: 픽셀 안 4 표본마다 해(달) 쪽으로 레이 하나 — 표본은 0/1 (단단한 그림자, 반그림자 없음)
+    // 그림자: 픽셀 안 4 표본마다 해(달) 쪽으로 레이 하나. 레이를 해의 겉보기 크기 안에서 흩는다 →
+    // 가리는 물체가 멀수록 가장자리가 넓게 번지고(반그림자), 풀잎처럼 바로 붙은 그림자는 또렷하게 남는다.
+    // 흩는 무늬는 픽셀마다 고정이다 (프레임마다 바뀌지 않음 → 화면이 반짝이지 않음).
+    // 잎을 비쳐 드는 빛(translucency)이 있는 재질은 해를 등진 면에서도 쏜다: 해가 잎 뒤에서 실제로 보이는지 알아야 한다.
+    // 이때는 출발점을 해 쪽으로 띄운다 (법선 쪽으로 띄우면 잎이 제 그림자에 갇힌다).
     float3 L = -gFrame.sunDir;
     float sh = 1;
-    if (dot(s.N, L) > 0)
+    const bool backlit = m.translucency > 0 && dot(s.N, L) <= 0;
+    if (backlit)
+        o = s.P + L * (eps * 3.0);
+    if (dot(s.N, L) > 0 || backlit)
     {
         float3 fx = 0, fy = 0;
         if (s.kind != PIXEL_SECTION) PixelFootprint(px, s.P, s.N, fx, fy);
-        float lit = 0;
+        float3 Tl = normalize(abs(L.y) < 0.9 ? cross(L, kUp) : cross(L, float3(1, 0, 0)));
+        float3 Bl = cross(L, Tl);
+        float rot = PixelRotation(px);
+        float lit = 0, count = 4;
+        // 원판 위 8점 (황금각 나선) 가운데 홀수 번째 4점 먼저
         [unroll] for (int k = 0; k < 4; ++k)
         {
+            int id = k * 2 + 1;
+            float a = rot + id * 2.39996, r = sqrt((id + 0.5) / 8.0) * gFrame.sunSoftTan;
+            float3 d = normalize(L + (Tl * cos(a) + Bl * sin(a)) * r);
             float3 ok = o + fx * kSub[k].x + fy * kSub[k].y;
             // 큐브 밖 물체도 가린다 (사실적). 단, 큐브에 잘린 단면은 목업처럼 바깥에 가리지 않음.
-            float tmax = s.kind == PIXEL_SECTION ? CubeExitDistance(ok, L) : 80.0;
-            lit += Occluded(ok, L, tmax) ? 0 : 1;
+            float tmax = s.kind == PIXEL_SECTION ? CubeExitDistance(ok, d) : 80.0;
+            lit += Occluded(ok, d, tmax) ? 0 : 1;
         }
-        sh = lit * 0.25;
+        // 결과가 섞여 나온 픽셀(그림자 가장자리)만 나머지 4점을 더 쏜다 → 5단계 계단이 9단계로
+        if (lit > 0.5 && lit < 3.5)
+        {
+            [unroll] for (int k2 = 0; k2 < 4; ++k2)
+            {
+                int id = k2 * 2;
+                float a = rot + id * 2.39996, r = sqrt((id + 0.5) / 8.0) * gFrame.sunSoftTan;
+                float3 d = normalize(L + (Tl * cos(a) + Bl * sin(a)) * r);
+                float3 ok = o + fx * kSub[(k2 + 2) & 3].x + fy * kSub[(k2 + 2) & 3].y;
+                float tmax = s.kind == PIXEL_SECTION ? CubeExitDistance(ok, d) : 80.0;
+                lit += Occluded(ok, d, tmax) ? 0 : 1;
+            }
+            count = 8;
+        }
+        sh = lit / count;
     }
 
-    // AO: 재질의 AO 거리 안에서 가려진 비율 (목업 AO 노드 Distance)
+    // AO: 재질의 AO 거리 안에서 가려진 비율 (목업 AO 노드 Distance).
+    // 같은 레이로 주변 물체 색도 모은다: 맞은 물체의 되비치는 색(재질 bounceColor, 지형은 그 자리 지면의 색조)을 더한다.
     float ao = 1;
+    float3 bleed = 0;
     int n = int(gFrame.aoRays);
     if (n > 0 && m.aoDistance > 0)
     {
@@ -129,20 +195,30 @@ float2 PSVisibilityRT(PVOut i) : SV_Target
         {
             float3 d = normalize(HemisphereDir(s.N, k, n, rot));
             float tmax = s.kind == PIXEL_SECTION ? min(m.aoDistance, CubeExitDistance(o, d)) : m.aoDistance;
-            if (tmax > 0 && Occluded(o, d, tmax)) ++hits;
+            uint id;
+            float t;
+            if (tmax > 0 && TraceHit(o, d, tmax, id, t))
+            {
+                ++hits;
+                if (id == RT_TERRAIN_ID)
+                    bleed += GroundHue((o + d * t).xz) * 0.4;
+                else
+                    bleed += LoadMaterial(id).bounceColor;
+            }
         }
         ao = 1.0 - float(hits) / n;
+        bleed /= n;
     }
-    return float2(sh, ao);
+    return MakeVis(sh, ao, bleed);
 }
 
 // ── 가시성: 대체 경로 (그림자 맵 + 화면공간 AO) ──────────────────
-float2 PSVisibilityRaster(PVOut i) : SV_Target
+VisOut PSVisibilityRaster(PVOut i)
 {
     int2 px = int2(i.pos.xy);
     Surface s = LoadSurface(px);
     if (s.sky || s.kind == PIXEL_UNLIT)
-        return 1;
+        return MakeVis(1, 1, 0);
     GpuMaterial m = LoadMaterial(s.material);
     float3 fx = 0, fy = 0;
     if (s.kind != PIXEL_SECTION) PixelFootprint(px, s.P, s.N, fx, fy);
@@ -164,24 +240,34 @@ float2 PSVisibilityRaster(PVOut i) : SV_Target
         float blocked = length(Q - gFrame.cameraPos) < length(S - gFrame.cameraPos) - 0.01 ? 1.0 : 0.0;
         occ += blocked * saturate(1.0 - (length(Q - s.P) - R) / R);
     }
-    return float2(sh, 1.0 - occ / kSamples);
+    return MakeVis(sh, 1.0 - occ / kSamples, 0);   // 대체 경로: 주변 물체 색 없음
 }
 
-// ── 잡음 제거: À-trous 5×5, 깊이(평면 거리)·법선으로 가장자리 보존. AO만 (그림자는 레이 하나라 잡음 없음) ──
-float2 PSDenoise(PVOut i) : SV_Target
+// ── 잡음 제거: À-trous 5×5, 깊이(평면 거리)·법선으로 가장자리 보존 ──
+// AO는 세 단계 모두 거친다. 그림자는:
+//   식물·지면 = 세 단계 모두 — 풀잎 하나하나의 그림자를 뭉개 큰 덩어리로 만든다 (잘게 섞여 자글거리지 않게).
+//   그 밖 = 첫 단계(간격 1)만 — 반그림자의 계단과 흩은 무늬를 없애고, 형태는 뭉개지 않는다.
+VisOut PSDenoise(PVOut i)
 {
     int2 px = int2(i.pos.xy);
     Texture2D<float4> src = Tex(gDraw.materialId);
+    Texture2D<float4> srcBleed = Tex(gDraw.source2);
     float2 c = src.Load(int3(px, 0)).rg;
+    float3 cb = srcBleed.Load(int3(px, 0)).rgb;
     Texture2D<uint> gm = ResourceDescriptorHeap[gFrame.gMaterialIndex];
-    if (gm.Load(int3(px, 0)) == 0)
-        return c;
+    const uint m0 = gm.Load(int3(px, 0));
+    if (m0 == 0)
+        return MakeVis(c.r, c.g, cb);
     int step = int(gDraw.pass);
+    const uint mat0 = (m0 & 0xFFFF) - 1;
+    const bool massed = mat0 == gFrame.groundMaterial || (LoadMaterial(mat0).flags & MATERIAL_THIN) != 0;
+    const bool blurShadow = massed || step == 1;
     float3 P0 = PixelWorld(px);
     float3 N0 = normalize(Tex(gFrame.gNormalIndex).Load(int3(px, 0)).xyz);
     float tol = 0.01 + 0.0015 * length(gFrame.cameraPos - P0);
     const float h[5] = { 1.0 / 16, 1.0 / 4, 3.0 / 8, 1.0 / 4, 1.0 / 16 };
-    float sum = 0, wsum = 0;
+    float sum = 0, sumSh = 0, wsum = 0;
+    float3 sumBleed = 0;
     [unroll] for (int y = -2; y <= 2; ++y)
         [unroll] for (int x = -2; x <= 2; ++x)
         {
@@ -192,10 +278,15 @@ float2 PSDenoise(PVOut i) : SV_Target
             float wz = exp(-abs(dot(Pq - P0, N0)) / tol);
             float wn = pow(saturate(dot(Nq, N0)), 16);
             float w = h[x + 2] * h[y + 2] * wz * wn;
-            sum += src.Load(int3(q, 0)).g * w;
+            const float2 v = src.Load(int3(q, 0)).rg;
+            sum += v.g * w;
+            sumSh += v.r * w;
+            sumBleed += srcBleed.Load(int3(q, 0)).rgb * w;
             wsum += w;
         }
-    return float2(c.r, wsum > 0 ? sum / wsum : c.g);
+    if (wsum <= 0)
+        return MakeVis(c.r, c.g, cb);
+    return MakeVis(blurShadow ? sumSh / wsum : c.r, sum / wsum, sumBleed / wsum);
 }
 
 // ── 툰 결정 ─────────────────────────────────────────────────────
@@ -215,16 +306,42 @@ float4 PSResolve(PVOut i) : SV_Target
     Surface s = LoadSurface(px);
     if (s.sky)
         return 0;
-    float3 albedo = Tex(gFrame.gAlbedoIndex).Load(int3(px, 0)).rgb;
+    const float4 ga = Tex(gFrame.gAlbedoIndex).Load(int3(px, 0));
+    float3 albedo = ga.rgb;
     if (s.kind == PIXEL_UNLIT)
         return float4(albedo, 1);
     GpuMaterial m = LoadMaterial(s.material);
     float2 vis = Tex(gFrame.visIndex).Load(int3(px, 0)).rg;
     if (gFrame.debugView == 5) vis.r = 1;   // 확인용: 그림자 끔 (나머지는 그대로)
+    // 식물·지면: 뭉갠 그림자를 다시 또렷한 덩어리로 (경계는 부드럽게). 뭉갠 값을 그대로 쓰면 넓은 범위가 어중간한 색이 된다.
+    if (s.material == gFrame.groundMaterial || (m.flags & MATERIAL_THIN) != 0)
+        vis.r = smoothstep(0.15, 0.55, vis.r);   // 풀끼리 가리는 몫이 있어 평균이 0.5보다 낮다 → 기준을 낮춰 햇빛 드는 풀밭을 살린다
 
-    ToonOut t = ToonShadeEx(albedo, m.shadowTint, s.N, s.P, s.kind == PIXEL_SECTION ? 0 : m.rimStrength, vis.r, vis.g);
+    const bool underground = s.kind == PIXEL_SECTION || s.material == gFrame.sectionMaterial;
+    const float3 bleed = Tex(gFrame.bleedIndex).Load(int3(px, 0)).rgb;
+    // 붓결: 고정된 물체는 세계 좌표로 여기서 계산한다 (화면 픽셀당 한 번. G버퍼 패스에서 하면 풀의 겹쳐 그리기만큼 계산된다).
+    // 뼈대 캐릭터는 G버퍼 패스가 물체 좌표로 계산해 알파에 담아 보낸다.
+    // 붓자국이 화면에서 4픽셀보다 작아지면 줄이고 2픽셀에서 끈다. 픽셀 크기는 거리로 계산한다 —
+    // 이 패스의 화면 미분은 물체 윤곽에서 튀어서, 풀밭처럼 윤곽이 촘촘한 곳에서 붓결이 통째로 꺼진다.
+    float brush = 0;
+    if (m.brushAmount > 0)
+    {
+        const float b = ga.a < 0.95 ? ga.a / 0.9 * 2.0 - 1.0 : BrushField(s.P * m.brushScale);
+        const float dabPx = 1.0 / max(m.brushScale * gFrame.pixelScale * length(gFrame.cameraPos - s.P), 1e-5);
+        brush = b * m.brushAmount * saturate((dabPx - 2.0) * 0.5);
+    }
+    PaintOut t = PainterShade(albedo, m, s.N, s.P, underground, vis.r, vis.g, bleed, brush);
+    if (gFrame.debugView == 13)  // 확인용: 잎을 비쳐 드는 빛의 양
+        return float4(t.through.xxx, 1);
+    if (gFrame.debugView == 9)   // 확인용: 붓결 값
+        return float4((brush * 0.5 + 0.5).xxx, 1);
+    if (gFrame.debugView == 8)   // 확인용: 주변 물체 색에서 온 빛 (4배 밝게)
+        return float4(t.bleed * 4.0, 1);
+    if (gFrame.debugView == 6)   // 확인용: 명암 단계 (그늘 남색 / 중간 초록 / 빛 노랑)
+        return float4(lerp(lerp(float3(0.08, 0.14, 0.42), float3(0.30, 0.50, 0.22), t.mid), float3(1.0, 0.86, 0.40), t.lit), 1);
+    if (gFrame.debugView == 7)   // 확인용: 환경광만
+        return float4(t.ambient, 1);
     t.color = CutHighlight(m, t.color, s.N, s.P, t.lit);
-    t.color = lerp(t.color, t.deep, Ramp(0.52, 0.42, vis.g) * m.aoStrength);   // 4: AO는 띠로만
     return float4(t.color, 1);
 }
 

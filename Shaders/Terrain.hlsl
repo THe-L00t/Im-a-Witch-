@@ -61,13 +61,19 @@ float CellDistance(float2 p)
     return d;
 }
 
-// 옆면·가파른 비탈의 흙층 (b_ground 'side': 높이 + 노이즈로 끊은 6색 CONSTANT 램프 + 자갈)
+// 옆면·가파른 비탈의 흙층: 높이 + 노이즈로 나눈 6색 띠 + 자갈
 float3 StrataColor(float3 wp, float along)
 {
     float zz = wp.y + (Fbm3(wp * 1.6, 3) - 0.5) * 2.0 * 0.35;
     float f = saturate((zz - gFrame.cubeMin.y) / 2.75);
-    float3 c = f < 0.22 ? Hex(0x6E675F) : f < 0.42 ? Hex(0x8E7B66) : f < 0.62 ? Hex(0x9A7258)
-             : f < 0.80 ? Hex(0x6B4A39) : f < 0.86 ? Hex(0x55392C) : Hex(0x4A3328);
+    // 층 경계: 딱 끊지 않고 좁은 폭으로 넘어간다 (폭은 화면 1픽셀 이상)
+    float s = max(0.008, 0.7 * fwidth(f));
+    float3 c = Hex(0x6E675F);
+    c = lerp(c, Hex(0x8E7B66), smoothstep(0.22 - s, 0.22 + s, f));
+    c = lerp(c, Hex(0x9A7258), smoothstep(0.42 - s, 0.42 + s, f));
+    c = lerp(c, Hex(0x6B4A39), smoothstep(0.62 - s, 0.62 + s, f));
+    c = lerp(c, Hex(0x55392C), smoothstep(0.80 - s, 0.80 + s, f));
+    c = lerp(c, Hex(0x4A3328), smoothstep(0.86 - s, 0.86 + s, f));
     float peb = Ramp(0.09, 0.06, CellDistance(float2(along, wp.y) * 7.0));
     return lerp(c, Hex(0xB8AA98), peb);
 }
