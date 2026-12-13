@@ -107,7 +107,7 @@ namespace witch
         m_camera.pitchDeg = float(CommandLine::GetNumber(L"--pitch", m_camera.pitchDeg));
         m_camera.distance = float(CommandLine::GetNumber(L"--distance", m_camera.distance));
         m_camera.fovYDeg = float(CommandLine::GetNumber(L"--fov", m_camera.fovYDeg));
-        m_beamOverride = float(CommandLine::GetNumber(L"--beams", -1.0));   // 빛 기둥 세기 고정 (시험용, -1 = 숲 연출대로)
+        m_beamOverride = float(CommandLine::GetNumber(L"--beams", -1.0));   // 빛줄기 세기 고정 (시험용, -1 = 숲 연출대로)
         m_freezeTime = CommandLine::GetNumber(L"--freeze-time", -1.0);         // 바람·물의 시간을 그 초에 멈춘다 (같은 그림을 다시 찍을 때)
         m_camera.targetHeight = float(CommandLine::GetNumber(L"--target-height", m_camera.targetHeight));
         if (CommandLine::Has(L"--yaw-deg")) m_camera.SetYawDegrees(float(CommandLine::GetNumber(L"--yaw-deg", 0)));
@@ -312,8 +312,7 @@ namespace witch
             LogLine(L"[witch] 렌더러 CPU 평균: 묶기 %.3f ms, 프레임 기록 %.3f ms (묶기 포함)",
                     m_cpuBatchSum / (m_frameCount - 60), m_cpuRecordSum / (m_frameCount - 60));
         }
-        LogLine(L"[witch] 수관 그늘 비율 %.0f%%, 빛 기둥 %zu개, 숲 연출 %.2f",
-                ctx.renderer.CanopyClosure() * 100.0f, ctx.renderer.BeamCount(), m_forestMood);
+        LogLine(L"[witch] 수관 그늘 비율 %.0f%%, 숲 연출 %.2f", ctx.renderer.CanopyClosure() * 100.0f, m_forestMood);
     }
 
     std::wstring InGameScene::StatusText() const

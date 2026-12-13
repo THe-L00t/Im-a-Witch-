@@ -97,7 +97,7 @@ struct FrameConstants
 
     float2 bloomTexel;          // 1 / 블룸 해상도
     float bloomSigma;           // 1/4 해상도 픽셀 단위
-    uint  debugView;            // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 5 그림자 끈 최종, 6 명암 단계, 7 환경광, 8 주변 물체 색, 9 붓결, 10 외곽선 마스크, 11 외곽선 끔, 13 잎을 비쳐 드는 빛 (확인용)
+    uint  debugView;            // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 5 그림자 끈 최종, 6 명암 단계, 7 환경광, 8 주변 물체 색, 9 붓결, 10 외곽선 마스크, 11 외곽선 끔, 13 잎을 비쳐 드는 빛, 14 빛줄기 마스크 (확인용)
 
     uint  groundMaterial;       // 지형·단면 벽·물 재질 번호 (렌더러 내장)
     uint  sectionMaterial;
@@ -105,7 +105,7 @@ struct FrameConstants
     uint  aoRays;               // 픽셀당 AO 레이 수
 
     uint  rayTracing;           // 1 = 레이 트레이싱 가시성, 0 = 그림자 맵 + 화면공간 AO
-    float beamStrength;         // 빛 기둥 세기 (숲 연출, 0 = 없음)
+    float beamStrength;         // 빛줄기 세기 (숲 연출, 0 = 없음)
     float pixelScale;           // 거리 1m에서 한 픽셀의 세계 크기 = 2·tan(fovY/2) ÷ 화면 높이 (외곽선 두께)
     uint  outlineCrease;        // 1 = 안쪽 모서리에도 외곽선
 
@@ -129,6 +129,7 @@ struct FrameConstants
     float  directLight;    float starStrength;   // 직사광(해·달)이 있는 정도: 해가 지고 달이 뜨는 사이에 0 / 밤하늘 별의 세기 (낮 0)
     // 액체 (물·용암)
     uint   liquidMapIndex; float lavaLight;      // 액체 지도 Texture2D<float4> (Common.hlsli LiquidMap) / 용암이 둘레를 비추는 빛의 세기
+    uint   shaftMaskIndex; float shaftPad;       // 빛줄기 마스크 Texture2D<float2> (Shafts.hlsl: 틈 지도를 좁게·넓게 흐린 것)
 };
 
 struct DrawConstants
@@ -175,9 +176,6 @@ struct GpuMaterial              // 셰이딩목업 lib4.py toon()의 인자 + �
                                                // grain: 재질 얼룩을 정점의 결 방향(flow)으로 몇 배 늘이는가 (나무결. 0·1 = 늘이지 않음)
     float2 materialPad1;
 };
-
-// 빛 기둥 정점 (프레임 업로드 영역): 위치 + 세기
-#define BEAM_VERTEX_STRIDE 16
 
 // 인스턴스 = 3x4 월드 행렬 3행 (48바이트). world = float3(dot(r0,p), dot(r1,p), dot(r2,p)), p = (local, 1)
 #define INSTANCE_STRIDE 48

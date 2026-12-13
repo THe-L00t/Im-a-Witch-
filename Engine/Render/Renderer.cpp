@@ -172,6 +172,7 @@ namespace witch
             bool depthTest = true, depthWrite = true;
             bool additive = false;
             bool premultiplied = false;   // 미리 곱한 알파로 덮어 그리기 (외곽선)
+            bool screen = false;          // 스크린 합성: 결과 = 바탕 + 빛 × (1 - 바탕). 밝은 바탕 위에서는 빛이 덜 얹힌다 (빛줄기)
             int depthBias = 0;
             float slopeBias = 0.0f;
         };
@@ -189,9 +190,10 @@ namespace witch
 
             for (auto& rt : p.BlendState.RenderTarget)
             {
-                rt.BlendEnable = (d.additive || d.premultiplied) ? TRUE : FALSE;
-                rt.SrcBlend = rt.SrcBlendAlpha = D3D12_BLEND_ONE;
-                rt.DestBlend = rt.DestBlendAlpha = d.additive ? D3D12_BLEND_ONE
+                rt.BlendEnable = (d.additive || d.premultiplied || d.screen) ? TRUE : FALSE;
+                rt.SrcBlend = d.screen ? D3D12_BLEND_INV_DEST_COLOR : D3D12_BLEND_ONE;
+                rt.SrcBlendAlpha = d.screen ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
+                rt.DestBlend = rt.DestBlendAlpha = (d.additive || d.screen) ? D3D12_BLEND_ONE
                                                  : d.premultiplied ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ZERO;
                 rt.BlendOp = rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
                 rt.LogicOp = D3D12_LOGIC_OP_NOOP;
@@ -262,15 +264,17 @@ namespace witch
             m_psoEdge = make(edge);
         }
         {
-            PsoDesc beam{ L"Beam_VSBeam", L"Beam_PSBeam" };
-            beam.rtv[0] = kHdrFormat;
-            beam.rtvCount = 1;
-            beam.cull = D3D12_CULL_MODE_BACK;   // 볼록 기둥의 앞면만 → 화면 어디서나 한 번씩 더해짐
-            beam.depthWrite = false;
-            beam.additive = true;
-            m_psoBeam = make(beam);
+            PsoDesc shafts{ L"Post_VSFullscreen", L"Shafts_PSShafts" };   // 빛줄기: 합성된 화면(표시 공간) 위에 스크린으로 얹는다
+            shafts.rtv[0] = kHdrFormat;
+            shafts.rtvCount = 1;
+            shafts.dsv = DXGI_FORMAT_UNKNOWN;
+            shafts.depthTest = shafts.depthWrite = false;
+            shafts.screen = true;
+            m_psoShafts = make(shafts);
         }
         m_psoGapMap    = post(L"Lighting_PSGapMap", DXGI_FORMAT_R16_FLOAT);
+        if (m_rt) m_psoGapMapRT = post(L"Lighting_PSGapMapRT", DXGI_FORMAT_R16_FLOAT);
+        m_psoShaftBlur = post(L"Shafts_PSShaftBlur", DXGI_FORMAT_R16G16_FLOAT);
         m_psoComposite = post(L"Post_PSComposite", kHdrFormat);
         m_psoBright    = post(L"Post_PSBright", kHdrFormat);
         m_psoBlur      = post(L"Post_PSBlur", kHdrFormat);
@@ -315,7 +319,12 @@ namespace witch
         const uint32_t bw = std::max(1u, m_width / 4), bh = std::max(1u, m_height / 4);
         MakeTarget(m_bloomA, kHdrFormat, bw, bh);
         MakeTarget(m_bloomB, kHdrFormat, bw, bh);
-        if (!m_gapMap.resource) MakeTarget(m_gapMap, DXGI_FORMAT_R16_FLOAT, kGapMapSize, kGapMapSize);
+        if (!m_gapMap.resource)
+        {
+            MakeTarget(m_gapMap, DXGI_FORMAT_R16_FLOAT, kGapMapSize, kGapMapSize);
+            MakeTarget(m_shaftTmp, DXGI_FORMAT_R16G16_FLOAT, kGapMapSize, kGapMapSize);
+            MakeTarget(m_shaftMask, DXGI_FORMAT_R16G16_FLOAT, kGapMapSize, kGapMapSize);
+        }
 
         D3D12_CLEAR_VALUE dc{};
         dc.Format = kDepthFormat;
@@ -327,10 +336,6 @@ namespace witch
         dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
         m_depthDsv = d.AllocateDsv();
         d.Native()->CreateDepthStencilView(m_depth.Get(), &dv, m_depthDsv);
-        D3D12_DEPTH_STENCIL_VIEW_DESC dro = dv;
-        dro.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;   // 빛 기둥: 깊이 비교만 (셰이더도 같은 깊이를 읽음)
-        m_depthDsvReadOnly = d.AllocateDsv();
-        d.Native()->CreateDepthStencilView(m_depth.Get(), &dro, m_depthDsvReadOnly);
         m_depthSrv = d.CreateTextureSrv(m_depth.Get(), DXGI_FORMAT_R32_FLOAT);
 
         if (!m_shadow)
@@ -353,7 +358,6 @@ namespace witch
         {
             m_device->DeferRelease(std::move(m_depth));
             m_device->FreeDsv(m_depthDsv);
-            m_device->FreeDsv(m_depthDsvReadOnly);
             m_device->FreeDescriptor(m_depthSrv);
         }
         m_depth.Reset();
@@ -914,6 +918,7 @@ namespace witch
         fc.bleedIndex = m_bleedB.srv;      // 잡음 제거 마지막 결과
         fc.displayIndex = m_display.srv;
         fc.bloomIndex = m_bloomA.srv;
+        fc.shaftMaskIndex = m_shaftMask.srv;
         fc.bloomSigma = 22.0f * (float(m_width) / 1600.0f) / 4.0f;   // post_s1: GaussianBlur(22) @1600px
         fc.bloomTexel = { 1.0f / float(m_bloomA.width), 1.0f / float(m_bloomA.height) };
 
@@ -952,7 +957,7 @@ namespace witch
         fc.lavaLight = m_heightfield ? s.lavaLight : 0.0f;
         fc.debugView = s.debugView;
 
-        // 빛 기둥의 틈 지도: 큐브 + 해 방향으로 기울어 들어오는 여유(4.5m). 세계 격자에 고정.
+        // 빛줄기의 틈 지도: 큐브 + 해 방향으로 기울어 들어오는 여유(4.5m). 세계 격자에 고정.
         LightShafts::Params& sp = f.shafts;
         {
             const float size = 2.0f * view.cube->halfSize + 9.0f;
@@ -967,12 +972,10 @@ namespace witch
             sp.groundY = view.cube->groundY;
             sp.toSun = { -fc.sunDir.x, -fc.sunDir.y, -fc.sunDir.z };
         }
-        // 빛 기둥: 지난 요청 읽기 → 나타남/사라짐 → 이번에 다시 찾을지
+        // 수관 그늘 비율: 지난 요청 읽기 → 이번에 다시 잴지.
         ++m_frame;
         m_shafts.Poll(m_frame);
-        m_shafts.Animate(m_lastTime < 0 ? 0.0f : std::clamp(view.time - m_lastTime, 0.0f, 0.1f));
-        m_lastTime = view.time;
-        // 수관 그늘 비율을 재야 숲 연출을 정할 수 있으므로 기둥 세기와 상관없이 찾는다 (해 1.5° / 큐브 1m마다)
+        // 이 값으로 숲 연출을 정하므로 빛줄기 세기와 상관없이 잰다 (해 1.5° / 큐브 1m마다)
         f.detectBeams = sp.toSun.y > 0.05f && m_shafts.WantDetection(sp);
     }
 
@@ -997,8 +1000,8 @@ namespace witch
             m_rtRows.insert(m_rtRows.end(), m_casterRows.begin(), m_casterRows.begin() + m_casters.size() * 3);
             m_rtScene.Build(cl4.Get(), m_meshes, m_rtInstances, m_rtRows.data(), f.view->skinned, ti, m_materials);
         }
-        // 그림자 맵: 대체 경로의 그림자 + 빛 기둥 자리 찾기(가끔)
-        if (!f.rayTraced || f.detectBeams)
+        // 그림자 맵: 대체 경로의 그림자와 틈 지도. 레이 트레이싱일 때는 그리지 않는다 (틈 지도도 레이로 만든다).
+        if (!f.rayTraced)
         {
             auto b = dx::Transition(m_shadow.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             cl->ResourceBarrier(1, &b);
@@ -1044,42 +1047,35 @@ namespace witch
         FullscreenPass(cl, m_psoDenoise.Get(), m_visB, m_visA.srv, 4, &m_bleedB, m_bleedA.srv);
         FullscreenPass(cl, m_psoResolve.Get(), m_hdr);
         FullscreenPass(cl, m_psoEdge.Get(), m_hdr);   // 외곽선: G버퍼에서 가장자리를 찾아 툰 결과 위에 긋는다
-        if (f.detectBeams)
+        // 빛줄기 마스크: 수관 아래 평면에서 해가 보이는 곳(틈 지도)을 만들고 두 가지 폭으로 흐린다 (Shafts.hlsl).
+        // 초당 12번만 갱신한다 — 손으로 그린 효과의 박자이고, 바람에 수관이 흔들려도 빛줄기가 자글거리지 않는다.
+        const int64_t step = int64_t(std::floor(double(f.view->time) * 12.0));
+        if (step != m_shaftStep || f.detectBeams)
         {
-            FullscreenPass(cl, m_psoGapMap.Get(), m_gapMap);
-            m_shafts.RequestReadback(cl, m_gapMap.resource.Get(), f.shafts, m_frame);
+            m_shaftStep = step;
+            FullscreenPass(cl, f.rayTraced ? m_psoGapMapRT.Get() : m_psoGapMap.Get(), m_gapMap);
+            FullscreenPass(cl, m_psoShaftBlur.Get(), m_shaftTmp, m_gapMap.srv, 0);
+            FullscreenPass(cl, m_psoShaftBlur.Get(), m_shaftMask, m_shaftTmp.srv, 1);
+            if (f.detectBeams)
+                m_shafts.RequestReadback(cl, m_gapMap.resource.Get(), f.shafts, m_frame);
         }
     }
 
-    // 숲의 빛 기둥: 툰 결과 위에 더한다 (깊이는 비교만 하고 쓰지 않는다)
-    void Renderer::PassBeams(ID3D12GraphicsCommandList* cl, FrameContext& f)
+    // 숲의 빛줄기: 하늘까지 합성된 화면(표시 공간) 위에 스크린으로 얹는다 — 2D 합성에서 빛을 얹는 방식이다.
+    // 어두운 숲 바닥 위에서는 그대로 밝아지고, 밝은 하늘 위에서는 거의 얹히지 않는다 (더하기로 얹으면 하늘이 하얗게 뜬다).
+    // 픽셀마다 시선을 따라 빛줄기 마스크를 적분한다 (깊이 버퍼를 읽어 앞의 물체에서 멈춘다).
+    void Renderer::PassShafts(ID3D12GraphicsCommandList* cl, FrameContext& f)
     {
-        uint64_t beamOffset = 0;
-        const uint32_t beamVerts = f.constants.beamStrength > 0.01f ? m_shafts.BuildVertices(*m_device, beamOffset) : 0;
-        if (beamVerts == 0)
+        if (f.constants.beamStrength <= 0.01f)
             return;
-        const D3D12_RESOURCE_STATES readDepth = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_DEPTH_READ;
-        D3D12_RESOURCE_BARRIER bb[2] = {
-            dx::Transition(m_hdr.resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-            dx::Transition(m_depth.Get(), f.depthState, readDepth) };
-        cl->ResourceBarrier(2, bb);
-        f.depthState = readDepth;
-        cl->OMSetRenderTargets(1, &m_hdr.rtv, FALSE, &m_depthDsvReadOnly);
-        SetViewport(cl, m_width, m_height);
-        gpu::DrawConstants dc{};
-        dc.instanceByteOffset = static_cast<uint32_t>(beamOffset);
-        cl->SetGraphicsRoot32BitConstants(0, sizeof(dc) / 4, &dc, 0);
-        cl->SetPipelineState(m_psoBeam.Get());
-        cl->DrawInstanced(beamVerts, 1, 0, 0);
-        ++m_stats.drawCalls;
-        auto back = dx::Transition(m_hdr.resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        cl->ResourceBarrier(1, &back);
+        FullscreenPass(cl, m_psoShafts.Get(), m_display);
     }
 
     // 4) 합성 → 블룸 → 마무리 (백버퍼). 끝나면 깊이 버퍼를 다음 프레임의 쓰기 상태로 돌려놓는다.
     void Renderer::PassPost(ID3D12GraphicsCommandList* cl, FrameContext& f)
     {
         FullscreenPass(cl, m_psoComposite.Get(), m_display);
+        PassShafts(cl, f);   // 블룸보다 먼저: 밝은 빛줄기는 블룸에 번진다
         FullscreenPass(cl, m_psoBright.Get(), m_bloomA);
         FullscreenPass(cl, m_psoBlur.Get(), m_bloomB, m_bloomA.srv, 0);
         FullscreenPass(cl, m_psoBlur.Get(), m_bloomA, m_bloomB.srv, 1);
@@ -1125,7 +1121,6 @@ namespace witch
         PassVisibilityInputs(cl, f);
         PassGBuffer(cl, f);
         PassLighting(cl, f);
-        PassBeams(cl, f);
         PassPost(cl, f);
         m_stats.cpuRecordMs = float(NowMs() - t0);
     }

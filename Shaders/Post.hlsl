@@ -153,6 +153,12 @@ float4 PSFinal(PVOut i) : SV_Target
         float d = gFrame.debugView == 1 ? v.g : gFrame.debugView == 2 ? Ramp(0.52, 0.42, v.g) : v.r;
         return float4(d.xxx, 1);
     }
+    if (gFrame.debugView == 14)   // 확인용: 빛줄기 마스크 (화면 왼쪽 위 정사각형. 빨강 = 좁게 흐린 틈, 초록 = 넓게 흐린 트임)
+    {
+        const float2 m = i.uv * gFrame.viewportSize / gFrame.viewportSize.y;
+        if (m.x < 1.0)
+            return float4(Tex(gFrame.shaftMaskIndex).SampleLevel(gLinearClamp, m, 0).rg, 0, 1);
+    }
     // 화면 좌표가 아니라 UV로 읽는다: 내부 렌더 해상도가 화면보다 작으면(품질 단계) 여기서 늘어난다. 같은 크기면 픽셀 그대로다.
     float3 a = Tex(gFrame.displayIndex).SampleLevel(gLinearClamp, i.uv, 0).rgb;
     float lum = (a.r + a.g + a.b) / 3.0;

@@ -12,8 +12,8 @@
 //      모든 픽셀은 큐브 밖이면 버린다. 닫힌 고체는 잘린 자리에 뒷면을 단면색으로 칠해 단면을 채운다.
 //   4. 가시성(그림자·AO·주변 물체 색: 레이 트레이싱, 없으면 그림자 맵 + 화면공간 AO) → 잡음 제거 3번
 //      → 툰 결정(회화풍 툰: 명암 3단, 색을 가진 환경광, 색상 이동, 붓결. 아케인풍 칠: 붓 자국 칸마다 한 면·한 색 — 기술/아케인풍_렌더링_조사.md §7.5)
-//      → 외곽선(집·소품·인물만, G버퍼에서 가장자리를 찾아 긋는 화면 패스. 역방향 껍질은 쓰지 않는다) → 빛 기둥
-//   5. 합성(하늘, 표시 공간) → 블룸(1/4) → 마무리 보정(분할톤·리프트·비네트. 내부 해상도를 화면 크기로 늘린다) → 백버퍼
+//      → 외곽선(집·소품·인물만, G버퍼에서 가장자리를 찾아 긋는 화면 패스. 역방향 껍질은 쓰지 않는다)
+//   5. 합성(하늘, 표시 공간) → 숲의 빛줄기(수관 틈 마스크를 시선 따라 적분해 스크린으로 얹는다 — Shafts.hlsl) → 블룸(1/4) → 마무리 보정(분할톤·리프트·비네트. 내부 해상도를 화면 크기로 늘린다) → 백버퍼
 #pragma once
 
 #include "../Core/Common.h"
@@ -91,7 +91,7 @@ namespace witch
         uint32_t debugView = 0;   // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 10 외곽선 마스크, 11 외곽선 끔
         uint32_t aoRays = 16;     // 픽셀당 AO 레이 (레이 트레이싱일 때)
         bool     useRayTracing = true;   // 지원되면 레이 트레이싱 가시성 (false = 그림자 맵 + 화면공간 AO)
-        float    beamStrength = 1.0f;    // 숲 빛 기둥 세기 (게임이 숲 연출에 따라 정함, 0 = 끔)
+        float    beamStrength = 1.0f;    // 숲의 빛줄기 세기 (게임이 숲 연출에 따라 정함, 0 = 끔)
         bool     outlineCrease = true;   // 안쪽 모서리에도 외곽선 (false = 물체 사이 선만)
         // 명암 단계 (회화풍 툰): 경계와 전이 폭
         float    bandT1 = 0.40f;         // 그늘↔중간 경계의 빛값
@@ -160,7 +160,6 @@ namespace witch
         void Render(ID3D12GraphicsCommandList* cl, const SceneView& view);
         const RenderStats& Stats() const { return m_stats; }
         RenderSettings settings;   // 조절값 묶음. 게임이 프레임마다 바꿔도 된다
-        size_t   BeamCount() const { return m_shafts.BeamCount(); }
         float    CanopyClosure() const { return m_shafts.CanopyClosure(); }
         bool     RayTracingActive() const { return m_rt; }
 
@@ -193,7 +192,7 @@ namespace witch
             gpu::FrameConstants  constants{};
             LightShafts::Params  shafts;
             bool rayTraced = false;      // 이번 프레임 가시성을 레이 트레이싱으로 계산한다
-            bool detectBeams = false;    // 이번 프레임에 빛 기둥 자리를 다시 찾는다
+            bool detectBeams = false;    // 이번 프레임에 틈 지도를 CPU로 읽어 수관 그늘 비율을 다시 잰다
             D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;   // 깊이 버퍼의 지금 상태
         };
 
@@ -212,14 +211,14 @@ namespace witch
         void PassVisibilityInputs(ID3D12GraphicsCommandList* cl, FrameContext& f);  // 레이 트레이싱 장면 또는 그림자 맵
         void PassGBuffer(ID3D12GraphicsCommandList* cl, FrameContext& f);           // 본 패스
         void PassLighting(ID3D12GraphicsCommandList* cl, FrameContext& f);          // 가시성 → 잡음 제거 → 툰 결정 → 외곽선
-        void PassBeams(ID3D12GraphicsCommandList* cl, FrameContext& f);             // 숲의 빛 기둥
+        void PassShafts(ID3D12GraphicsCommandList* cl, FrameContext& f);            // 숲의 빛줄기
         void PassPost(ID3D12GraphicsCommandList* cl, FrameContext& f);              // 합성 → 블룸 → 마무리 (백버퍼)
 
         rhi::Device* m_device = nullptr;
         ComPtr<ID3D12RootSignature> m_rootSignature;
         ComPtr<ID3D12PipelineState> m_psoMesh, m_psoMeshSolid, m_psoShadow,
                                     m_psoTerrain, m_psoTerrainShadow, m_psoSection, m_psoWater,
-                                    m_psoVisRT, m_psoVisRaster, m_psoDenoise, m_psoResolve, m_psoEdge, m_psoGapMap, m_psoBeam,
+                                    m_psoVisRT, m_psoVisRaster, m_psoDenoise, m_psoResolve, m_psoEdge, m_psoGapMap, m_psoGapMapRT, m_psoShaftBlur, m_psoShafts,
                                     m_psoComposite, m_psoBright, m_psoBlur, m_psoFinal;
 
         MeshPool                       m_meshPool;
@@ -241,12 +240,13 @@ namespace witch
         Target m_visA, m_visB;                       // 가시성 (그림자, AO) — 잡음 제거 주고받기
         Target m_bleedA, m_bleedB;                   // 주변 물체 색 — 가시성과 함께 쓰고 함께 거른다
         Target m_hdr, m_display, m_bloomA, m_bloomB;
-        Target m_gapMap;                             // 틈 지도 128×128 (빛 기둥 자리 찾기)
+        Target m_gapMap;                             // 틈 지도 128×128: 수관 아래 평면에서 해가 보이는 곳
+        Target m_shaftTmp, m_shaftMask;              // 빛줄기 마스크 (틈 지도를 좁게·넓게 흐린 것) — Shafts.hlsl
+        int64_t m_shaftStep = -1;                    // 마스크를 마지막으로 갱신한 박자 (초당 12번)
         LightShafts m_shafts;
         uint64_t m_frame = 0;
-        float    m_lastTime = -1.0f;
         ComPtr<ID3D12Resource> m_depth, m_shadow;
-        D3D12_CPU_DESCRIPTOR_HANDLE m_depthDsv{}, m_depthDsvReadOnly{}, m_shadowDsv{};
+        D3D12_CPU_DESCRIPTOR_HANDLE m_depthDsv{}, m_shadowDsv{};
         uint32_t m_depthSrv = 0xFFFFFFFF, m_shadowSrv = 0xFFFFFFFF;
         uint32_t m_width = 0, m_height = 0;           // 내부 렌더 해상도 (품질 단계에 따라 화면보다 작을 수 있다)
         uint32_t m_outWidth = 0, m_outHeight = 0;     // 화면(백버퍼) 크기

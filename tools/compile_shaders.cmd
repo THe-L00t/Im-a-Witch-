@@ -38,9 +38,10 @@ call :compile Lighting PSVisibilityRaster ps
 call :compile Lighting PSDenoise ps
 call :compile Lighting PSResolve ps
 call :compile Lighting PSGapMap ps
+call :compile Lighting PSGapMapRT ps
 call :compile Outline PSEdge ps
-call :compile Beam VSBeam vs
-call :compile Beam PSBeam ps
+call :compile Shafts PSShaftBlur ps
+call :compile Shafts PSShafts ps
 call :compile Post PSComposite ps
 call :compile Post PSBright ps
 call :compile Post PSBlur ps
@@ -50,7 +51,7 @@ if not "!ERR!"=="0" (
   echo error: 셰이더 컴파일 실패
   exit /b 1
 )
-echo 셰이더 26개 컴파일 완료 ^(%CFG%^)
+echo 셰이더 27개 컴파일 완료 ^(%CFG%^)
 exit /b 0
 
 :compile

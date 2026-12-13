@@ -397,10 +397,9 @@ float4 PSResolve(PVOut i) : SV_Target
     return float4(t.color, 1);
 }
 
-// ── 빛 기둥 (숲의 갓레이) — 틈 지도 ─────────────────────────────
-// 공기를 걷는 볼륨 갓레이가 아니다. 빛 기둥은 모양이 정해진 메시(Beam.hlsl)로 그린다.
-// 여기서는 기둥 자리를 찾기 위한 틈 지도만 만든다: 수관 아래 평면에서 잎을 다 지나온 햇빛이 닿는 곳.
-// CPU가 이 지도를 읽어 틈 덩어리 → 볼록 다각형 → 해 방향 기둥을 만든다 (해가 1.5° 움직이거나 큐브가 1m 움직일 때만).
+// ── 빛줄기 (숲의 갓레이) — 틈 지도 ─────────────────────────────
+// 수관 아래 평면에서 잎을 다 지나온 햇빛이 닿는 곳 (1 = 닿음, 0 = 가림, -1 = 숲이 아님).
+// 이 지도를 흐려 빛줄기의 마스크를 만들고 (Shafts.hlsl), CPU가 가끔 읽어 수관 그늘 비율을 잰다 (LightShafts).
 float ShadowPoint(float3 p)
 {
     float4 s = mul(float4(p, 1), gFrame.lightViewProj);
@@ -409,6 +408,23 @@ float ShadowPoint(float3 p)
         return 1;
     Texture2D<float> sm = ResourceDescriptorHeap[gFrame.shadowMapIndex];
     return sm.SampleCmpLevelZero(gShadowSampler, uv, s.z);
+}
+
+// 레이 트레이싱: 칸 안 네 점에서 해 쪽으로 레이를 쏜다 (실제 잎). 바람에 움직인 지금의 수관 그대로이고 그림자 맵이 필요 없다.
+float PSGapMapRT(PVOut i) : SV_Target
+{
+    float3 q = float3(gFrame.gapOrigin.x + i.uv.x * gFrame.gapSize, gFrame.gapPlaneY, gFrame.gapOrigin.y + i.uv.y * gFrame.gapSize);
+    if (GroundColor(q.xz).a <= 0.3)
+        return -1;   // 숲이 아님
+    const float3 L = -gFrame.sunDir;
+    const float h = gFrame.gapSize / 128.0 * 0.25;
+    float lit = 0;
+    [unroll] for (int k = 0; k < 4; ++k)
+    {
+        const float3 p = q + float3((k & 1) ? h : -h, 0, (k & 2) ? h : -h);
+        lit += Occluded(p, L, 0.0, 80.0, 0xFF) ? 0.0 : 0.25;
+    }
+    return lit;
 }
 
 float PSGapMap(PVOut i) : SV_Target
