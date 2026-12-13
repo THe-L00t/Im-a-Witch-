@@ -386,6 +386,14 @@ float4 PSResolve(PVOut i) : SV_Target
     if (gFrame.debugView == 7)   // 확인용: 환경광만
         return float4(t.ambient, 1);
     t.color = CutHighlight(m, t.color, s.N, s.P, t.lit);
+    // 용암의 빛: 액체 지도의 알파 = 그 자리에 닿는 용암빛. 지면에 가까울수록, 옆·아래를 보는 면일수록 세다.
+    // 가까운 용암에서 퍼진 빛을 지도로 읽는 것이라 가리는 물체의 그림자는 없다.
+    const float glow = LiquidMap(s.P.xz).a * gFrame.lavaLight;
+    if (glow > 0.003)
+    {
+        const float away = abs(s.P.y - TerrainHeight(s.P.xz));   // 지면에서 위로든 (땅속 단면이면) 아래로든 멀어질수록 약하다
+        t.color += albedo * float3(1.00, 0.42, 0.13) * (glow * glow * 2.6 * lerp(1.0, 0.6, saturate(s.N.y)) * exp(-away / 1.2));
+    }
     return float4(t.color, 1);
 }
 

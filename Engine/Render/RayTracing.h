@@ -36,9 +36,9 @@ namespace witch
 
         // 명령 목록에 BLAS(새 메시·지형·캐릭터)와 TLAS 빌드를 기록한다. 끝에 UAV 장벽 포함.
         // materials: 인스턴스 마스크(식물 / 그 밖)를 정하는 데 쓴다.
-        // rows: 인스턴스마다 3행씩, 이번 프레임의 행렬 (바람에 움직인 식물은 Instance.rows와 다르다 — 화면에 그린 것과 같은 행렬이어야 한다).
+        // instanceRows: 인스턴스마다 3행씩, 이번 프레임의 행렬 (바람에 움직인 식물은 Instance.rows와 다르다 — 화면에 그린 것과 같은 행렬이어야 한다).
         void Build(ID3D12GraphicsCommandList4* cl, const std::vector<MeshHandle>& meshes,
-                   const std::vector<const Instance*>& instances, const DirectX::XMFLOAT4* rows, const std::vector<SkinnedDraw>* skinned,
+                   const std::vector<const Instance*>& instances, const DirectX::XMFLOAT4* instanceRows, const std::vector<SkinnedDraw>* skinned,
                    const TerrainInput& terrain, const std::vector<gpu::GpuMaterial>& materials);
 
         uint32_t TlasSrv() const { return m_tlasSrv; }

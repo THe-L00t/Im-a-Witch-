@@ -47,12 +47,21 @@ namespace witch
         // 원점에서 멀어질수록 1 (목업 장면 바깥의 시험 들판 기복이 켜짐)
         float FarWeight(float x, float z) { return Smooth(8.0f, 20.0f, std::sqrt(x * x + z * z)); }
 
-        // 개울 중심선까지 거리 (목업: x - y = 3.5 대각선, 멀리서는 굽이침)
-        float StreamDist(float x, float z)
+        // 개울 중심선에서 옆으로 벗어난 거리, 부호 있음 (목업: x - y = 3.5 대각선, 멀리서는 굽이침)
+        float StreamCoord(float x, float z)
         {
             const float along = (x + z) / kSqrt2;
-            const float c = ((x - z) - 3.5f) / kSqrt2 + FarWeight(x, z) * 1.4f * std::sin(along * 0.11f);
-            return std::fabs(c);
+            return ((x - z) - 3.5f) / kSqrt2 + FarWeight(x, z) * 1.4f * std::sin(along * 0.11f);
+        }
+        // 개울 중심선까지 거리
+        float StreamDist(float x, float z) { return std::fabs(StreamCoord(x, z)); }
+        // 개울이 흐르는 방향 (중심선의 접선, +x+z 쪽으로)
+        XMFLOAT2 StreamDir(float x, float z)
+        {
+            const float e = 0.05f;
+            const float gx = StreamCoord(x + e, z) - StreamCoord(x - e, z), gz = StreamCoord(x, z + e) - StreamCoord(x, z - e);
+            const float l = std::max(std::hypot(gx, gz), 1e-6f);
+            return { -gz / l, gx / l };
         }
 
         // 큰 바탕 기복 (원점 근처는 0). 수면은 이 바탕을 따라간다.
@@ -77,6 +86,74 @@ namespace witch
             h = h * (1 - pad) + HPAD * pad;
             return BaseHeight(x, z) + h;
         }
+
+        // ── 시험용 용암 자리 (시작 지점의 남동쪽, 개울·숲에서 떨어진 곳). 분출구에서 흘러내려 못에 고인다.
+        //    용암 셰이더와 용암빛을 확인하려고 만든 것이다. 실제 맵에서는 맵 데이터(수면 높이·액체 지도)가 정한다.
+        const XMFLOAT2 kLavaPath[5] = { { 27.5f, -17.5f }, { 29.4f, -19.3f }, { 31.0f, -20.0f }, { 32.6f, -21.3f }, { 34.6f, -22.6f } };
+        constexpr float kLavaPool = 2.2f;   // 못의 반지름
+        struct LavaSpot
+        {
+            float sdf = 1e9f;        // 용암 가장자리까지의 거리 (안쪽이 음수)
+            float along = 0.0f;      // 분출구 0 → 못 1 (용암 면의 높이를 정한다)
+            XMFLOAT2 flow{ 0, 0 };   // 흐름 속도 (m/s)
+        };
+        LavaSpot LavaAt(float x, float z)
+        {
+            LavaSpot out;
+            if (std::fabs(x - 31.0f) > 12.0f || std::fabs(z + 20.0f) > 12.0f)
+                return out;
+            float len[4], total = 0.0f;
+            for (int i = 0; i < 4; ++i)
+            {
+                len[i] = std::hypot(kLavaPath[i + 1].x - kLavaPath[i].x, kLavaPath[i + 1].y - kLavaPath[i].y);
+                total += len[i];
+            }
+            const float wobble = 0.16f * Noise(x * 1.3f, z * 1.3f);   // 가장자리를 들쭉날쭉하게
+            float acc = 0.0f;
+            // 흐름 방향은 가까운 마디들의 방향을 거리로 섞어 정한다 — 가장 가까운 마디 하나만 쓰면 꺾이는 곳에서 방향이 끊기고,
+            // 흐름이 끊긴 자리에서는 용암 무늬가 찢어진다.
+            XMFLOAT2 dirSum{ 0, 0 };
+            for (int i = 0; i < 4; ++i)   // 물길
+            {
+                const XMFLOAT2 a = kLavaPath[i], b = kLavaPath[i + 1];
+                const float dx = b.x - a.x, dz = b.y - a.y;
+                const float t = std::clamp(((x - a.x) * dx + (z - a.y) * dz) / (len[i] * len[i]), 0.0f, 1.0f);
+                const float s = (acc + t * len[i]) / total;
+                const float center = std::hypot(x - (a.x + dx * t), z - (a.y + dz * t));
+                const float d = center - (0.42f + 0.25f * s) + wobble;
+                const float weight = std::exp(-center * center / (0.9f * 0.9f));
+                dirSum.x += dx / len[i] * weight;
+                dirSum.y += dz / len[i] * weight;
+                if (d < out.sdf)
+                {
+                    out.sdf = d;
+                    out.along = s;
+                }
+                acc += len[i];
+            }
+            {
+                const float l = std::max(std::hypot(dirSum.x, dirSum.y), 1e-6f);
+                const float speed = 0.06f + 0.26f * Smooth(0.0f, -0.4f, out.sdf);   // 가운데가 빠르다
+                out.flow = { dirSum.x / l * speed, dirSum.y / l * speed };
+            }
+            const XMFLOAT2 c = kLavaPath[4];   // 못
+            const float rx = x - c.x, rz = z - c.y, rr = std::hypot(rx, rz);
+            const float pool = rr - kLavaPool + wobble * 1.5f;
+            out.along += (1.0f - out.along) * (1.0f - Smooth(0.0f, 1.0f, pool));   // 못에 가까워지면 못의 높이로 내려온다
+            {
+                // 못에서는 천천히 돈다 (가운데로 갈수록 느리다). 물길의 흐름에서 못의 흐름으로 0.8m에 걸쳐 넘어간다.
+                const float speed = 0.07f * std::min(rr / kLavaPool, 1.0f);
+                const XMFLOAT2 swirl = rr > 1e-3f ? XMFLOAT2{ -rz / rr * speed, rx / rr * speed } : XMFLOAT2{ 0, 0 };
+                const float inPool = 1.0f - Smooth(-0.6f, 0.2f, pool);
+                out.flow = { out.flow.x + (swirl.x - out.flow.x) * inPool, out.flow.y + (swirl.y - out.flow.y) * inPool };
+            }
+            out.sdf = std::min(out.sdf, pool);
+            return out;
+        }
+        float LavaLevel(float along) { return BaseHeight(kLavaPath[4].x, kLavaPath[4].y) + 0.05f + 0.5f * (1.0f - along); }
+
+        // 액체 지도의 흐름 한 성분 (셰이더 Common.hlsli kFlowMax = 2m/s와 맞춘다): 128 = 멈춤
+        uint32_t EncodeFlow(float v) { return uint32_t(std::clamp(int(std::lround(128.0f + v / 2.0f * 127.0f)), 1, 255)); }
 
         // ── 생태 구역 (scene_s1.py zones) ──
         XMFLOAT2 PathPoint(int i) { return { -5.0f + i * 0.66f, 0.9f - i * 0.14f }; }
@@ -238,6 +315,7 @@ namespace witch
         hf.Create(n, n, kCell, { -kWorldHalf, -kWorldHalf });
         w.waterLevel.resize(size_t(n) * n);
         w.groundColor.resize(size_t(n) * n);
+        w.liquid.resize(size_t(n) * n);
         // 숲 밀도 = 반경 7m 안 수관 덮임 비율 (1m 격자로 먼저 계산). 덮임 45%부터 70%까지 0→1.
         // 외딴 나무 한두 그루(시작 지점 참나무 포함)는 숲이 아님 → 갓레이 없음.
         const int cn = int(2 * kWorldHalf) + 1;
@@ -288,10 +366,41 @@ namespace witch
                 // 승인된 목업의 바닥 색이 이것이므로 그대로 맞춘다.
                 auto decode = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
                 c = { decode(c.x), decode(c.y), decode(c.z) };
+
+                // 액체 지도: 개울은 중심선을 따라 흐른다 (가운데가 빠르다)
+                XMFLOAT2 flow{ 0, 0 };
+                uint32_t kind = 0;
+                if (sd < 1.3f)
+                {
+                    const XMFLOAT2 dir = StreamDir(x, z);
+                    const float speed = 0.10f + 0.40f * (1.0f - Smooth(0.15f, 1.0f, sd));
+                    flow = { dir.x * speed, dir.y * speed };
+                }
+                // 시험용 용암 자리: 바닥을 파고 둘레에 바위 둑을 올린다. 둘레의 땅은 그을린 현무암 빛.
+                const LavaSpot lv = LavaAt(x, z);
+                if (lv.sdf < 4.0f)
+                {
+                    const float level = LavaLevel(lv.along);
+                    const float rock = lv.sdf < 0.0f
+                        ? level - 0.08f - 0.30f * Smooth(0.0f, -0.6f, lv.sdf)
+                        : level - 0.08f + 0.20f * Smooth(0.0f, 0.3f, lv.sdf) + 0.40f * Smooth(0.15f, 1.6f, lv.sdf)
+                          + 0.06f * (Noise(x * 2.1f, z * 2.1f) + 1.0f) * Smooth(0.2f, 1.0f, lv.sdf);
+                    hf.At(i, j) += (rock - hf.At(i, j)) * (1.0f - Smooth(1.4f, 4.0f, lv.sdf));
+                    if (lv.sdf < 0.35f)
+                        w.waterLevel[k] = level;
+                    if (lv.sdf < 0.6f)
+                    {
+                        kind = 255;
+                        flow = lv.flow;
+                    }
+                    const XMFLOAT3 rockColor = MixC(Lin(0x4A413D), Lin(0x5E534B), std::clamp(0.5f + 0.5f * Noise(x * 0.9f, z * 0.9f), 0.0f, 1.0f));
+                    c = MixC(c, MixC(Lin(0x2C2523), rockColor, Smooth(0.0f, 1.3f, lv.sdf)), 1.0f - Smooth(2.0f, 3.8f, lv.sdf));
+                }
+                w.liquid[k] = EncodeFlow(flow.x) | (EncodeFlow(flow.y) << 8) | (kind << 16);
                 // 알파 = 숲 밀도 (갓레이)
                 w.groundColor[k] = PackColor(c, forestAt(x, z));
             }
-        r.SetTerrain(hf, cubeHalfSize, w.waterLevel, w.groundColor);
+        r.SetTerrain(hf, cubeHalfSize, w.waterLevel, w.groundColor, w.liquid);
 
         // ── 텍스처: 대용 식물의 잎 아틀라스 (잎맥·가장자리 색. 모델링 규칙 3.1 — 잎의 UV가 아틀라스의 제 타일을 가리킨다)
         const TextureData leafAtlas = LoadTextureFile(AssetPath(L"Textures\\standin_leaves.png"));
@@ -401,7 +510,12 @@ namespace witch
 
         InstanceGrid& grid = w.grid;
         grid.Create({ -kWorldHalf, -kWorldHalf }, { 2 * kWorldHalf, 2 * kWorldHalf }, 8.0f);
-        auto placeM = [&](uint32_t mesh, uint32_t mat, FXMMATRIX world) { grid.Add(Instance::Make(world, mesh, mat, r.Mesh(mesh))); };
+        // 시험용 용암 자리와 그 둘레(2.4m)에는 아무것도 놓지 않는다. 난수는 그대로 쓰고 놓는 것만 건너뛴다 → 다른 곳의 배치가 달라지지 않는다.
+        auto placeM = [&](uint32_t mesh, uint32_t mat, FXMMATRIX world)
+        {
+            if (LavaAt(XMVectorGetX(world.r[3]), XMVectorGetZ(world.r[3])).sdf < 2.4f) return;
+            grid.Add(Instance::Make(world, mesh, mat, r.Mesh(mesh)));
+        };
         auto place = [&](uint32_t mesh, uint32_t mat, float x, float z, float yaw, float scale, float lift = 0.0f)
         {
             const float y = hf.SampleHeight(x, z) + lift;
@@ -446,6 +560,7 @@ namespace witch
         };
         auto placeOak = [&](const std::vector<OakMesh>& oakMeshes, float x, float z, float yaw, float scale)
         {
+            if (LavaAt(x, z).sdf < 4.5f) return;   // 용암 둘레에는 나무가 없다
             const XMMATRIX world = XMMatrixScaling(scale, scale, scale) * XMMatrixRotationY(yaw) * XMMatrixTranslation(x, hf.SampleHeight(x, z) - 0.05f, z);
             auto put = [&](uint32_t mesh, uint32_t mat)
             {
@@ -601,6 +716,23 @@ namespace witch
             const float rad = rng.Range(0.14f, 0.32f);
             placeM(rocks[i % 4], depth > 1.6f ? matStone2 : matStone,
                    XMMatrixScaling(rad, rad, rad) * XMMatrixRotationY(rng.Range(0, XM_2PI)) * XMMatrixTranslation(x, hf.SampleHeight(x, z) - depth, z));
+        }
+
+        // ── 용암 둘레의 바위 (시험용 용암 자리). 다른 배치의 난수 순서를 건드리지 않게 난수를 따로 쓴다.
+        {
+            const uint32_t matBasalt = r.AddMaterial(Stroke(Outline(Noise3(Toon(0x554B47, kTintStone, MATERIAL_SOLID), 0x3F3735, 4.0f, { 1, 1, 1 }, 0x6A5750), 0x241B19), 6.0f));
+            Rng lr(4242);
+            for (int i = 0, placed = 0; i < 4000 && placed < 46; ++i)
+            {
+                const float x = lr.Range(24.0f, 38.0f), z = lr.Range(-26.0f, -14.0f);
+                const LavaSpot lv = LavaAt(x, z);
+                if (lv.sdf < -0.3f || lv.sdf > 0.9f) continue;
+                const float rad = lr.Range(0.16f, 0.46f) * (lv.sdf < 0.0f ? 0.7f : 1.0f);
+                const float y = std::max(hf.SampleHeight(x, z), LavaLevel(lv.along)) - rad * 0.35f;
+                const uint32_t mesh = rocks[placed % 4];
+                grid.Add(Instance::Make(XMMatrixScaling(rad, rad, rad) * XMMatrixRotationY(lr.Range(0, XM_2PI)) * XMMatrixTranslation(x, y, z), mesh, matBasalt, r.Mesh(mesh)));
+                ++placed;
+            }
         }
 
         // ── 풀·꽃·낙엽 (생태 구역: 길=짧은 잔디·토끼풀·데이지 / 초지=긴 풀·해어벨(건조)·미나리아재비(습윤) / 참나무 그늘=성긴 풀·낙엽 / 개울가=골풀)

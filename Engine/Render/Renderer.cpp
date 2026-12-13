@@ -508,15 +508,63 @@ namespace witch
         return id;
     }
 
+    namespace
+    {
+        // 용암빛이 닿는 정도: 용암 자리(액체 지도 b)를 넓게 흐려 알파에 넣는다. 용암 가장자리에서 1, 약 2.5m 밖에서 0.
+        // (상자 흐림 세 번 = 가우스에 가깝다. 반지름은 약 1m.)
+        void FillLavaGlow(std::vector<uint32_t>& liquid, uint32_t w, uint32_t h, float cellSize)
+        {
+            std::vector<float> a(liquid.size()), b(liquid.size());
+            bool any = false;
+            for (size_t i = 0; i < liquid.size(); ++i)
+            {
+                a[i] = ((liquid[i] >> 16) & 255u) > 127u ? 1.0f : 0.0f;
+                any = any || a[i] > 0.0f;
+                liquid[i] &= 0x00FFFFFFu;
+            }
+            if (!any)
+                return;
+            const int r = std::max(1, int(std::lround(1.0f / cellSize)));
+            auto blur = [&](const std::vector<float>& src, std::vector<float>& dst, bool horizontal)
+            {
+                const int n = int(horizontal ? w : h), lines = int(horizontal ? h : w);
+                const size_t step = horizontal ? 1 : w;
+                for (int l = 0; l < lines; ++l)
+                {
+                    const size_t base = horizontal ? size_t(l) * w : size_t(l);
+                    float sum = 0.0f;
+                    for (int k = -r; k <= r; ++k) sum += src[base + size_t(std::clamp(k, 0, n - 1)) * step];
+                    for (int i = 0; i < n; ++i)
+                    {
+                        dst[base + size_t(i) * step] = sum / float(2 * r + 1);
+                        sum += src[base + size_t(std::min(i + r + 1, n - 1)) * step] - src[base + size_t(std::max(i - r, 0)) * step];
+                    }
+                }
+            };
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                blur(a, b, true);
+                blur(b, a, false);
+            }
+            for (size_t i = 0; i < liquid.size(); ++i)
+                liquid[i] |= uint32_t(std::clamp(a[i] * 2.0f, 0.0f, 1.0f) * 255.0f + 0.5f) << 24;
+        }
+    }
+
     void Renderer::SetTerrain(const Heightfield& hf, float cubeHalfSize,
-                              const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor)
+                              const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor,
+                              const std::vector<uint32_t>& liquid)
     {
         m_heightfield = &hf;
         if (m_rt)
             m_rtScene.InvalidateTerrain();   // 지형이 바뀌었다: 레이 트레이싱 쪽 지형도 다시 만든다
         const size_t texels = size_t(hf.Width()) * hf.Height();
-        if (waterLevel.size() != texels || groundColor.size() != texels)
-            throw std::runtime_error("SetTerrain: water/ground map size must match the heightmap");
+        if (waterLevel.size() != texels || groundColor.size() != texels || (!liquid.empty() && liquid.size() != texels))
+            throw std::runtime_error("SetTerrain: water/ground/liquid map size must match the heightmap");
+        std::vector<uint32_t> liquidMap = liquid;
+        if (liquidMap.empty())
+            liquidMap.assign(texels, 0x00008080u);   // 멈춘 물
+        FillLavaGlow(liquidMap, hf.Width(), hf.Height(), hf.CellSize());
 
         auto upload = [&](ComPtr<ID3D12Resource>& tex, uint32_t& srv, DXGI_FORMAT fmt, const void* data, UINT rowBytes)
         {
@@ -533,6 +581,7 @@ namespace witch
         upload(m_heightTexture, m_heightSrv, DXGI_FORMAT_R32_FLOAT, hf.Data().data(), hf.Width() * sizeof(float));
         upload(m_waterTexture, m_waterSrv, DXGI_FORMAT_R32_FLOAT, waterLevel.data(), hf.Width() * sizeof(float));
         upload(m_groundTexture, m_groundSrv, DXGI_FORMAT_R8G8B8A8_UNORM, groundColor.data(), hf.Width() * sizeof(uint32_t));
+        upload(m_liquidTexture, m_liquidSrv, DXGI_FORMAT_R8G8B8A8_UNORM, liquidMap.data(), hf.Width() * sizeof(uint32_t));
 
         // 지형 윗면 격자: 큐브 한 변 + 여유 1칸씩. 텍셀 격자에 맞춰 놓고 셰이더가 높이를 읽는다.
         const uint32_t cells = static_cast<uint32_t>(std::ceil(2.0f * cubeHalfSize / hf.CellSize())) + 2;
@@ -843,6 +892,7 @@ namespace witch
             fc.heightmapIndex = m_heightSrv;
             fc.waterLevelIndex = m_waterSrv;
             fc.groundColorIndex = m_groundSrv;
+            fc.liquidMapIndex = m_liquidSrv;
             fc.heightmapWidth = m_heightfield->Width();
             fc.heightmapHeight = m_heightfield->Height();
             fc.heightCellSize = cell;
@@ -899,6 +949,7 @@ namespace witch
         fc.sunSoftTan = std::tan(XMConvertToRadians(s.sunSoftDeg));
         fc.bounceStrength = s.bounceStrength;
         fc.bleedStrength = s.bleedStrength;
+        fc.lavaLight = m_heightfield ? s.lavaLight : 0.0f;
         fc.debugView = s.debugView;
 
         // 빛 기둥의 틈 지도: 큐브 + 해 방향으로 기울어 들어오는 여유(4.5m). 세계 격자에 고정.

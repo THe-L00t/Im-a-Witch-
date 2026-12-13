@@ -138,6 +138,18 @@ float3 GroundHue(float2 xz)
     return g / max(max(g.r, g.g), max(g.b, 1e-4));
 }
 
+// 액체 지도 (높이맵과 같은 격자, RGBA8). 수면 높이 지도가 '어디에 얼마나 높이'를, 이 지도가 '무엇이 어디로'를 준다.
+//   r·g = 흐름 속도 x·z (128 = 멈춤, 1 ~ 255 = -kFlowMax ~ +kFlowMax m/s)
+//   b   = 종류 (0 = 물, 255 = 용암)
+//   a   = 용암의 빛이 닿는 정도 (렌더러가 종류에서 계산해 넣는다 — 맵에는 그리지 않는다)
+static const float kFlowMax = 2.0;
+float4 LiquidMap(float2 xz)
+{
+    Texture2D<float4> t = ResourceDescriptorHeap[gFrame.liquidMapIndex];
+    return t.SampleLevel(gLinearClamp, HeightUV(xz), 0);
+}
+float2 LiquidFlow(float4 liquid) { return (liquid.rg * 255.0 - 128.0) / 127.0 * kFlowMax; }
+
 // ── 노이즈 (질감 색면용) ─────────────────────────────────────────
 float Hash21(float2 p)
 {

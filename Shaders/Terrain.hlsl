@@ -105,8 +105,8 @@ GBufferOut PSTerrain(TVOut i)
     return MakeGBuffer(base, N, gFrame.groundMaterial, PIXEL_LIT, 0, alpha, stroke);
 }
 
-// ── 수면 ────────────────────────────────────────────────────────
-// 수면 높이 지도로 격자를 띄우고, 물이 지형보다 낮은 곳은 버린다.
+// ── 수면 (물·용암) ───────────────────────────────────────────────
+// 수면 높이 지도로 격자를 띄우고, 액체가 지형보다 낮은 곳은 버린다. 무엇이 어디로 흐르는지는 액체 지도가 준다 (Common.hlsli LiquidMap).
 TVOut VSWater(uint vid : SV_VertexID)
 {
     float2 xz = GridXZ(vid);
@@ -117,24 +117,121 @@ TVOut VSWater(uint vid : SV_VertexID)
     return o;
 }
 
-float3 WaterBase(float3 wp)
+// 물·용암의 무늬는 아케인의 2D 효과가 가진 성질을 따른다 (기술/아케인풍_렌더링_조사.md §8.5.2):
+//   손으로 한 장씩 그린 그림처럼 시간이 끊기고(초당 12~24장), 평평하게 칠하고, 모양의 가장자리가 또렷하다.
+// 그래서 무늬의 시간을 계단으로 끊고(StepTime), 노이즈를 문턱값으로 잘라 모양을 만든다. 수면의 높이와 그림자는 끊지 않는다.
+float StepTime(float fps) { return floor(gFrame.time * fps) / fps; }
+
+// 흐름 지도로 무늬를 민다: 반 주기 어긋난 두 층 (Valve, "Water Flow in Portal 2").
+//   한 층은 주기 동안 흐름을 따라 밀리다가 되감긴다. 되감기는 순간에는 다른 층만 보이게 섞는다 (wb = 둘째 층의 비율).
+//   scatter = 1이면 되감기는 때를 자리마다 다르게 한다 (수면 전체가 한꺼번에 바뀌지 않게). 층을 부드럽게 섞는 무늬(물)에 쓴다.
+struct FlowLayers
 {
-    // b_noise_s('#79A6CC', '#9CC0DE', 1.2, 늘림 (1,3,1)) — 흐름 방향으로 길게 늘어난 얼룩
-    float2 along = normalize(float2(1, 1));
-    float2 q = float2(dot(wp.xz, along) * 0.30, dot(wp.xz, float2(-along.y, along.x)) * 0.77);
-    float n = Ramp(0.40, 0.65, Fbm3(float3(q * 2.2, gFrame.time * 0.03), 2));
-    return lerp(Hex(0x79A6CC), Hex(0x9CC0DE), n);
+    float2 a, b;   // 두 층의 무늬 좌표
+    float  wb;
+};
+FlowLayers Flow(float2 xz, float2 flow, float t, float cycle, float scatter)
+{
+    const float p = frac(t / cycle + scatter * ValueNoise(xz * 0.2));
+    FlowLayers f;
+    f.a = xz - flow * (p * cycle);
+    f.b = xz - flow * (frac(p + 0.5) * cycle) + 37.3;
+    f.wb = abs(p * 2.0 - 1.0);
+    return f;
+}
+
+// 흐름 방향으로 늘인 좌표 (along = 흐름 방향 배율, across = 가로 배율. 작을수록 그쪽으로 길다)
+float2 Stretch(float2 q, float2 dir, float2 scale)
+{
+    return float2(dot(q, dir) * scale.x, dot(q, float2(-dir.y, dir.x)) * scale.y);
+}
+
+// ── 물 ──
+// 색: 흐름 방향으로 길게 늘어난 두 색 얼룩 (목업 water 재질 '#79A6CC' / '#9CC0DE'). 흐름을 따라 떠내려간다.
+// 거품: 노이즈를 문턱값으로 잘라 흰 모양을 만든다. 얕을수록 문턱이 낮아 물가에서는 이어지고, 깊은 곳에는 빠른 물살에만
+//       드문드문 뜬다. 수심 = 수면 높이 − 지형 높이라서 깊이 버퍼를 비교하지 않아도 된다. 물가에는 가는 선이 하나 더 붙는다.
+// 잔물결: 법선을 조금 흔든다 (끊긴 점 하이라이트는 물 재질의 specThreshold로 툰 결정에서).
+GBufferOut WaterSurface(float3 wp, float4 liquid, float depth)
+{
+    const float t = StepTime(12.0);
+    const float2 flow = LiquidFlow(liquid);
+    const float speed = length(flow);
+    const float2 dir = speed > 0.02 ? flow / speed : float2(0.7071, 0.7071);
+    const float moving = saturate(speed / 0.15);
+    const FlowLayers f = Flow(wp.xz, flow, t, 2.4, 1.0);
+
+    const float2 blotch = lerp(float2(0.55, 0.55), float2(0.30, 0.77), moving);
+    const float na = Ramp(0.40, 0.65, Fbm3(float3(Stretch(f.a, dir, blotch) * 2.2, t * 0.03), 2));
+    const float nb = Ramp(0.40, 0.65, Fbm3(float3(Stretch(f.b, dir, blotch) * 2.2, t * 0.03 + 7.1), 2));
+    float3 base = lerp(Hex(0x79A6CC), Hex(0x9CC0DE), lerp(na, nb, f.wb));
+
+    const float2 fleck = lerp(float2(1.0, 1.0), float2(0.40, 1.0), moving);
+    const float2 qa = Stretch(f.a, dir, fleck) * 8.5, qb = Stretch(f.b, dir, fleck) * 8.5;
+    const float fa = 0.65 * ValueNoise(qa) + 0.35 * ValueNoise(qa * 2.3 + 7.7);
+    const float fb = 0.65 * ValueNoise(qb) + 0.35 * ValueNoise(qb * 2.3 + 7.7);
+    const float fn = lerp(fa, fb, f.wb);
+    const float cutoff = lerp(0.34, lerp(1.05, 0.76, saturate(speed / 0.5)), saturate(depth / 0.14));
+    const float aa = max(fwidth(fn), 0.015);
+    float foam = smoothstep(cutoff - aa, cutoff + aa, fn);
+    const float lineWidth = 0.020 + 0.018 * (fn - 0.5);                       // 물가 선: 폭이 조금씩 일렁인다
+    foam = max(foam, 1.0 - smoothstep(lineWidth, lineWidth + max(fwidth(depth), 0.004), depth));
+    base = lerp(base, Hex(0xE6F0F5), foam);
+
+    const float2 ra = float2(ValueNoise(f.a * 9.0 + t * 0.4), ValueNoise(f.a * 9.0 + 31.0 - t * 0.3)) - 0.5;
+    const float2 rb = float2(ValueNoise(f.b * 9.0 + t * 0.4), ValueNoise(f.b * 9.0 + 31.0 - t * 0.3)) - 0.5;
+    const float2 r = lerp(ra, rb, f.wb) * (1.0 - foam);                       // 거품 위는 평평하게 (하이라이트가 끊기지 않게)
+    return MakeGBuffer(base, normalize(float3(r.x * 0.12, 1, r.y * 0.12)), gFrame.waterMaterial, PIXEL_LIT);
+}
+
+// ── 용암 ──
+// 식은 껍질(판)과 빛나는 틈. 붓 면에 쓰는 칸 무늬(StrokeCell)를 그대로 쓴다 — 칸 하나 = 판 하나, 칸의 경계 = 틈.
+//   조명을 받지 않고 스스로 빛난다 (PIXEL_UNLIT). 둘레를 비추는 빛은 툰 결정 패스가 액체 지도의 알파로 더한다 (Lighting.hlsl).
+//   물보다 느리게 끊긴다 (초당 10장). 판은 흐름을 따라 떠내려가다가, 주기마다 갈라져 새 판으로 바뀐다.
+//   heat = 그 자리가 얼마나 뜨거운가 (0 = 가장자리의 식은 곳, 1 = 깊고 물살이 빠른 한가운데). 뜨거울수록 틈이 넓다.
+//   색은 팔레트의 불 색이다: 불씨 주황 #CE7C4A, 민들레 금빛 #DAB564, 광대버섯 적색 #AB5548.
+float3 LavaCell(float h, float edge, float t, float heat)
+{
+    const float gap = lerp(0.06, 0.24, heat);
+    // 판: 판마다 조금 다른 어두운 색. 몇몇 판은 속이 비쳐 검붉게 달아올랐다 식는다. 밤에는 판이 더 어둡다.
+    float3 c = lerp(Hex(0x241B19), Hex(0x3D2C27), frac(h * 7.31)) * lerp(0.55, 1.0, gFrame.dayFactor);
+    const float ember = smoothstep(0.55, 0.9, 0.5 + 0.5 * sin(t * 0.7 + h * 39.0)) * step(0.6, h) * heat;
+    c = lerp(c, Hex(0x7A2F22), ember * 0.8);
+    c = lerp(c, Hex(0xAB5548) * 0.9, 1.0 - smoothstep(gap, gap * 2.6, edge));          // 틈 가까이는 달궈져 붉다
+    c = lerp(c, Hex(0xCE7C4A) * 1.5, 1.0 - smoothstep(gap * 0.8, gap, edge));          // 틈
+    c = lerp(c, Hex(0xFFE08A) * 1.3, 1.0 - smoothstep(gap * 0.32, gap * 0.48, edge));  // 틈 한가운데
+    return c;
+}
+
+GBufferOut LavaSurface(float3 wp, float4 liquid, float depth)
+{
+    const float t = StepTime(10.0);
+    const float2 flow = LiquidFlow(liquid);
+    const FlowLayers f = Flow(wp.xz, flow, t, 7.0, 0.0);
+    const float heat = saturate(0.15 + 0.55 * saturate(depth / 0.25) + 0.5 * saturate(length(flow) / 0.25));
+    float ha, ea, hb, eb;
+    float3 ca, cb;
+    StrokeCell(float3(f.a.x, 0.37, f.a.y) * 2.4, ha, ea, ca);
+    StrokeCell(float3(f.b.x, 5.91, f.b.y) * 2.4, hb, eb, cb);
+    // 두 층을 반투명하게 섞으면 다른 층의 틈이 유령처럼 비친다 → 섞지 않고, 둘째 층의 판이 하나씩 통째로 떠올라 바뀐다.
+    // 바뀌는 경계가 둘째 층의 칸 경계(= 빛나는 틈)라서 이음매가 보이지 않는다. 판마다 바뀌는 때가 다르다 (칸 값으로 정한다).
+    // 층의 비율(wb)은 용암 전체가 같은 값이어야 한다 — 자리마다 다르면 판 하나가 중간에서 잘린다.
+    const bool second = frac(hb * 13.7) < smoothstep(0.10, 0.90, f.wb);
+    float3 c = second ? LavaCell(hb, eb, t, heat) : LavaCell(ha, ea, t, heat);
+    // 둑에 닿은 가장자리는 식어서 굳었다
+    c = lerp(Hex(0x1E1716) * lerp(0.55, 1.0, gFrame.dayFactor), c, smoothstep(0.015, 0.05, depth));
+    return MakeGBuffer(c, kUp, gFrame.waterMaterial, PIXEL_UNLIT);
 }
 
 GBufferOut PSWater(TVOut i)
 {
     ClipToCube(i.wp);
-    if (i.wp.y <= TerrainHeight(i.wp.xz) + 0.002)
+    const float depth = i.wp.y - TerrainHeight(i.wp.xz);
+    if (depth <= 0.002)
         discard;
-    // 잔물결 법선 (끊긴 점 하이라이트는 물 재질의 specThreshold로 툰 결정에서)
-    float2 r = float2(ValueNoise(i.wp.xz * 9.0 + gFrame.time * 0.4), ValueNoise(i.wp.xz * 9.0 + 31.0 - gFrame.time * 0.3)) - 0.5;
-    float3 N = normalize(float3(r.x * 0.12, 1, r.y * 0.12));
-    return MakeGBuffer(WaterBase(i.wp), N, gFrame.waterMaterial, PIXEL_LIT);
+    const float4 liquid = LiquidMap(i.wp.xz);
+    if (liquid.b > 0.5)
+        return LavaSurface(i.wp, liquid, depth);
+    return WaterSurface(i.wp, liquid, depth);
 }
 
 // ── 단면 벽 ─────────────────────────────────────────────────────
@@ -186,8 +283,17 @@ GBufferOut PSSection(SVOut i)
     float along = i.wp.x + i.wp.z;
     if (i.wp.y > i.surfaceY + 0.001)
     {
+        const float below = WaterLevel(i.wp.xz) - i.wp.y;
+        const float d = saturate(below / 0.5);
+        if (LiquidMap(i.wp.xz).b > 0.5)
+        {
+            // 용암 단면: 맨 위는 식은 껍질, 그 아래는 녹은 속 (위가 가장 밝고 아래로 갈수록 검붉다). 스스로 빛난다.
+            float3 c = lerp(Hex(0xFFE08A) * 1.3, Hex(0xCE7C4A) * 1.3, saturate(d * 2.5));
+            c = lerp(c, Hex(0x8E3A22), saturate(d * 1.6 - 0.5));
+            c = lerp(Hex(0x2A1F1C) * lerp(0.55, 1.0, gFrame.dayFactor), c, smoothstep(0.03, 0.045, below));
+            return MakeGBuffer(c, i.nrm, gFrame.waterMaterial, PIXEL_UNLIT);
+        }
         // 물 단면: 위는 밝고 아래로 갈수록 짙은 물색
-        float d = saturate((WaterLevel(i.wp.xz) - i.wp.y) / 0.5);
         return MakeGBuffer(lerp(Hex(0x9CC0DE), Hex(0x6F9BC4), d), i.nrm, gFrame.waterMaterial, PIXEL_LIT);
     }
     float stroke, alpha;

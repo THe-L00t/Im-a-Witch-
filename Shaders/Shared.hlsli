@@ -70,7 +70,7 @@ struct FrameConstants
 
     uint  shadowMapIndex;       // Texture2D<float>
     uint  heightmapIndex;       // Texture2D<float>
-    uint  waterLevelIndex;      // Texture2D<float> 수면 높이 (물 없는 곳은 아주 낮은 값)
+    uint  waterLevelIndex;      // Texture2D<float> 수면 높이 (물·용암. 액체가 없는 곳은 아주 낮은 값)
     uint  groundColorIndex;     // Texture2D<float4> 지면 색 지도 (선형)
 
     uint  heightmapWidth;
@@ -127,7 +127,8 @@ struct FrameConstants
     float  handLine;       float skyPaint;       // 손 선 (굵기를 흔들고 빛 쪽을 가늘게) / 하늘의 붓 자국과 구름
     // 밤낮 (Game/GameClock)
     float  directLight;    float starStrength;   // 직사광(해·달)이 있는 정도: 해가 지고 달이 뜨는 사이에 0 / 밤하늘 별의 세기 (낮 0)
-    float2 framePad;
+    // 액체 (물·용암)
+    uint   liquidMapIndex; float lavaLight;      // 액체 지도 Texture2D<float4> (Common.hlsli LiquidMap) / 용암이 둘레를 비추는 빛의 세기
 };
 
 struct DrawConstants

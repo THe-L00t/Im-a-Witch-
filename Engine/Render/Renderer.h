@@ -121,6 +121,7 @@ namespace witch
         int      qualityLevel = -1;      // -1 = 자동. 0 이상 = 그 단계로 고정 (0 = 가장 좋음)
         // 바람 (사용자 지시 2026-12-13: 식물이 바람에 흔들린다. 나무는 잎과 가지까지만). Wind.h
         WindSettings wind;
+        float    lavaLight = 1.0f;       // 용암이 둘레를 비추는 빛의 세기 (0 = 끔)
         float    sunSoftDeg = 0.3f;      // 해의 겉보기 반지름(도): 클수록 드리운 그림자의 가장자리가 넓게 번진다.
                                          // 1.2°에서는 잎 그림자가 형체 없이 번졌다 → 모양이 읽히는 0.3°로
         float    bounceStrength = 0.35f; // 지면에서 되비친 빛의 세기
@@ -147,9 +148,12 @@ namespace witch
         void SetMeshWind(uint32_t mesh, const MeshWind& wind);
 
         // 지형 지정. 큐브 크기로 지형 격자·단면 벽 크기가 정해진다.
-        // waterLevel·groundColor는 높이맵과 같은 크기 (수면 높이, 지면 색 RGBA8 선형).
+        // waterLevel·groundColor·liquid는 높이맵과 같은 크기 (수면 높이 / 지면 색 RGBA8 선형 /
+        // 액체 지도 RGBA8: r·g = 흐름 속도 x·z (128 = 멈춤, ±2m/s), b = 종류 (0 물, 255 용암). a는 여기서 채운다 — 용암빛이 닿는 정도).
+        // liquid가 비어 있으면 전부 멈춘 물이다.
         void SetTerrain(const Heightfield& heightfield, float cubeHalfSize,
-                        const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor);
+                        const std::vector<float>& waterLevel, const std::vector<uint32_t>& groundColor,
+                        const std::vector<uint32_t>& liquid = {});
 
         // Device::BeginFrame이 연 명령 목록에 한 프레임을 기록한다 (백버퍼까지).
         void Render(ID3D12GraphicsCommandList* cl, const SceneView& view);
@@ -253,8 +257,8 @@ namespace witch
         int    m_overFrames = 0, m_settleFrames = 120;
 
         // 지형
-        ComPtr<ID3D12Resource> m_heightTexture, m_waterTexture, m_groundTexture;
-        uint32_t   m_heightSrv = 0xFFFFFFFF, m_waterSrv = 0xFFFFFFFF, m_groundSrv = 0xFFFFFFFF;
+        ComPtr<ID3D12Resource> m_heightTexture, m_waterTexture, m_groundTexture, m_liquidTexture;
+        uint32_t   m_heightSrv = 0xFFFFFFFF, m_waterSrv = 0xFFFFFFFF, m_groundSrv = 0xFFFFFFFF, m_liquidSrv = 0xFFFFFFFF;
         const Heightfield* m_heightfield = nullptr;
         MeshHandle m_terrainGrid{}, m_sectionStrip{};
         uint32_t   m_terrainGridSize = 0, m_sectionPoints = 0;

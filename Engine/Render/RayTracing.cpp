@@ -104,7 +104,7 @@ namespace witch
     }
 
     void RayTracingScene::Build(ID3D12GraphicsCommandList4* cl, const std::vector<MeshHandle>& meshes,
-                                const std::vector<const Instance*>& instances, const XMFLOAT4* rows, const std::vector<SkinnedDraw>* skinned,
+                                const std::vector<const Instance*>& instances, const XMFLOAT4* instanceRows, const std::vector<SkinnedDraw>* skinned,
                                 const TerrainInput& terrain, const std::vector<gpu::GpuMaterial>& materials)
     {
         // 1) 새 메시 BLAS (한 번만)
@@ -239,7 +239,7 @@ namespace witch
         };
         for (size_t i = 0; i < instances.size(); ++i)
             if (const Instance* in = instances[i]; in->mesh < m_blas.size() && m_blas[in->mesh])
-                push(rows + i * 3, m_blas[in->mesh]->GetGPUVirtualAddress(), in->material,
+                push(instanceRows + i * 3, m_blas[in->mesh]->GetGPUVirtualAddress(), in->material,
                      in->material < materials.size() && (materials[in->material].flags & MATERIAL_THIN) ? RT_MASK_PLANT : RT_MASK_SOLID);
         if (haveTerrain)
         {

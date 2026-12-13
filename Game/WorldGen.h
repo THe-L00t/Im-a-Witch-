@@ -15,6 +15,7 @@ namespace witch
         InstanceGrid           grid;
         std::vector<float>     waterLevel;    // 높이맵과 같은 크기
         std::vector<uint32_t>  groundColor;   // RGBA8 선형
+        std::vector<uint32_t>  liquid;        // 액체 지도 RGBA8: r·g = 흐름 속도 x·z, b = 종류 (0 물, 255 용암) — Renderer::SetTerrain
         DirectX::XMFLOAT2      witchStart{ 0.35f, -0.55f };   // 목업의 마녀 위치
         float                  witchYaw = 0;
     };
