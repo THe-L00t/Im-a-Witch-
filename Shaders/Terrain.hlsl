@@ -184,41 +184,87 @@ GBufferOut WaterSurface(float3 wp, float4 liquid, float depth)
 }
 
 // ── 용암 ──
-// 식은 껍질(판)과 빛나는 틈. 붓 면에 쓰는 칸 무늬(StrokeCell)를 그대로 쓴다 — 칸 하나 = 판 하나, 칸의 경계 = 틈.
+// 식은 껍질(판)과 그 사이의 녹은 곳. 판은 칸 무늬(보로노이)다 — 칸 하나 = 판 하나, 칸의 경계 = 빛나는 틈.
 //   조명을 받지 않고 스스로 빛난다 (PIXEL_UNLIT). 둘레를 비추는 빛은 툰 결정 패스가 액체 지도의 알파로 더한다 (Lighting.hlsl).
-//   물보다 느리게 끊긴다 (초당 10장). 판은 흐름을 따라 떠내려가다가, 주기마다 갈라져 새 판으로 바뀐다.
-//   heat = 그 자리가 얼마나 뜨거운가 (0 = 가장자리의 식은 곳, 1 = 깊고 물살이 빠른 한가운데). 뜨거울수록 틈이 넓다.
+//   물보다 느리게 끊긴다 (초당 10장).
+//   heat = 그 자리가 얼마나 뜨거운가 (0 = 가장자리의 식은 곳, 1 = 깊고 흐름이 빠른 한가운데). 뜨거울수록 틈이 넓다.
 //   색은 팔레트의 불 색이다: 불씨 주황 #CE7C4A, 민들레 금빛 #DAB564, 광대버섯 적색 #AB5548.
-float3 LavaCell(float h, float edge, float t, float heat)
+//
+// 판은 흐름을 따라 떠내려간다 (흐름 두 층, Flow). 한 층이 되감기는 것을 감추는 방법:
+//   판을 통째로 바꾸면 붓 자국이 갑자기 뜨는 것처럼 보였다 (사용자 지적 2026-12-13). 두 층을 반투명하게 섞으면 틈이 유령처럼 비친다.
+//   → 판의 "크기"를 바꾼다. 되감길 때가 가까운 층의 판은 가장자리부터 녹아 줄어들어 사라지고,
+//     다른 층의 판은 작은 점에서 굳기 시작해 자란다. 화면에는 두 층 가운데 판이 있는 쪽이 보인다.
+//     모든 값이 이어져 있어 갑자기 나타나거나 잘리는 것이 없다.
+
+// 판 하나 (2D 보로노이). h = 판마다 다른 값. g = 판 가장자리에서 0, 판 가운데로 갈수록 커지는 값 (잘리지 않는다 → 문턱을 올리면 판이 가운데로 줄어든다).
+void LavaPlate(float2 p, out float h, out float g)
 {
-    const float gap = lerp(0.06, 0.24, heat);
-    // 판: 판마다 조금 다른 어두운 색. 몇몇 판은 속이 비쳐 검붉게 달아올랐다 식는다. 밤에는 판이 더 어둡다.
-    float3 c = lerp(Hex(0x241B19), Hex(0x3D2C27), frac(h * 7.31)) * lerp(0.55, 1.0, gFrame.dayFactor);
-    const float ember = smoothstep(0.55, 0.9, 0.5 + 0.5 * sin(t * 0.7 + h * 39.0)) * step(0.6, h) * heat;
-    c = lerp(c, Hex(0x7A2F22), ember * 0.8);
-    c = lerp(c, Hex(0xAB5548) * 0.9, 1.0 - smoothstep(gap, gap * 2.6, edge));          // 틈 가까이는 달궈져 붉다
-    c = lerp(c, Hex(0xCE7C4A) * 1.5, 1.0 - smoothstep(gap * 0.8, gap, edge));          // 틈
-    c = lerp(c, Hex(0xFFE08A) * 1.3, 1.0 - smoothstep(gap * 0.32, gap * 0.48, edge));  // 틈 한가운데
-    return c;
+    p += 0.12 * (float2(ValueNoise(p * 1.7 + 5.3), ValueNoise(p * 1.7 + 23.1)) - 0.5) * 2.0;   // 가장자리가 자로 그은 선이 되지 않게
+    const float2 ip = floor(p), fp = frac(p);
+    float d1 = 1e9, d2 = 1e9;
+    float2 id = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            const float2 c = float2(x, y);
+            const float2 r = c + float2(Hash21(ip + c), Hash21(ip + c + 19.7)) - fp;
+            const float d = dot(r, r);
+            if (d < d1)
+            {
+                d2 = d1;
+                d1 = d;
+                id = ip + c;
+            }
+            else if (d < d2)
+                d2 = d;
+        }
+    h = Hash21(id * 1.37 + 11.5);
+    g = sqrt(d2) - sqrt(d1);
 }
 
 GBufferOut LavaSurface(float3 wp, float4 liquid, float depth)
 {
     const float t = StepTime(10.0);
     const float2 flow = LiquidFlow(liquid);
-    const FlowLayers f = Flow(wp.xz, flow, t, 7.0, 0.0);
-    const float heat = saturate(0.15 + 0.55 * saturate(depth / 0.25) + 0.5 * saturate(length(flow) / 0.25));
-    float ha, ea, hb, eb;
-    float3 ca, cb;
-    StrokeCell(float3(f.a.x, 0.37, f.a.y) * 2.4, ha, ea, ca);
-    StrokeCell(float3(f.b.x, 5.91, f.b.y) * 2.4, hb, eb, cb);
-    // 두 층을 반투명하게 섞으면 다른 층의 틈이 유령처럼 비친다 → 섞지 않고, 둘째 층의 판이 하나씩 통째로 떠올라 바뀐다.
-    // 바뀌는 경계가 둘째 층의 칸 경계(= 빛나는 틈)라서 이음매가 보이지 않는다. 판마다 바뀌는 때가 다르다 (칸 값으로 정한다).
-    // 층의 비율(wb)은 용암 전체가 같은 값이어야 한다 — 자리마다 다르면 판 하나가 중간에서 잘린다.
-    const bool second = frac(hb * 13.7) < smoothstep(0.10, 0.90, f.wb);
-    float3 c = second ? LavaCell(hb, eb, t, heat) : LavaCell(ha, ea, t, heat);
+    const float speed = length(flow);
+    const FlowLayers f = Flow(wp.xz, flow, t, 7.0, 1.0);
+    const float heat = saturate(0.15 + 0.55 * saturate(depth / 0.25) + 0.5 * saturate(speed / 0.25));
+    const float night = lerp(0.55, 1.0, gFrame.dayFactor);   // 밤에는 식은 판이 더 어둡다
+
+    // 두 층의 판. 크기: 되감길 때(그 층의 비율 0)에는 0, 한가운데에서는 다 자란 크기.
+    float ha, ga, hb, gb;
+    LavaPlate(f.a * 2.4, ha, ga);
+    LavaPlate(f.b * 2.4 + 5.9, hb, gb);
+    const float gap = lerp(0.03, 0.10, heat);                 // 다 자란 판 사이 틈의 반폭 (칸 단위. 칸 하나 = 약 42cm)
+    const float sa = ga - lerp(1.30, gap, smoothstep(0.0, 0.7, 1.0 - f.wb));
+    const float sb = gb - lerp(1.30, gap, smoothstep(0.0, 0.7, f.wb));
+    const float s = max(sa, sb);                              // 양수 = 판 위 (가장자리에서 안쪽으로), 음수 = 녹은 곳 (판에서 멀어질수록 작다)
+    const float h = sa > sb ? ha : hb;
+
+    float3 c;
+    if (s > 0)
+    {
+        // 판: 판마다 조금 다른 어두운 색. 몇몇 판은 속이 비쳐 검붉게 달아올랐다 식는다. 가장자리는 달궈져 붉다.
+        c = lerp(Hex(0x241B19), Hex(0x3D2C27), frac(h * 7.31)) * night;
+        const float ember = smoothstep(0.55, 0.9, 0.5 + 0.5 * sin(t * 0.7 + h * 39.0)) * step(0.6, h) * heat;
+        c = lerp(c, Hex(0x7A2F22), ember * 0.8);
+        c = lerp(Hex(0xAB5548) * 0.9, c, smoothstep(0.0, 0.07, s));
+    }
+    else
+    {
+        // 녹은 곳: 판 바로 옆은 불씨 주황, 조금 떨어지면 금빛. 넓게 열린 곳에는 흐름을 따라 늘어난 두 색 얼룩이 흐른다.
+        const float m = -s;
+        const float2 dir = speed > 0.02 ? flow / speed : float2(0.7071, 0.7071);
+        const float2 streak = lerp(float2(1.0, 1.0), float2(0.35, 1.3), saturate(speed / 0.15));
+        const float na = Fbm3(float3(Stretch(f.a, dir, streak) * 3.0, t * 0.05), 2);
+        const float nb = Fbm3(float3(Stretch(f.b, dir, streak) * 3.0, t * 0.05 + 7.1), 2);
+        const float3 open = lerp(Hex(0xE8924E) * 1.45, Hex(0xFFE08A) * 1.3, Ramp(0.42, 0.58, lerp(na, nb, f.wb)));
+        c = Hex(0xCE7C4A) * 1.5;
+        c = lerp(c, Hex(0xFFE08A) * 1.3, smoothstep(0.030, 0.045, m));
+        c = lerp(c, open, smoothstep(0.10, 0.22, m));
+    }
     // 둑에 닿은 가장자리는 식어서 굳었다
-    c = lerp(Hex(0x1E1716) * lerp(0.55, 1.0, gFrame.dayFactor), c, smoothstep(0.015, 0.05, depth));
+    c = lerp(Hex(0x1E1716) * night, c, smoothstep(0.015, 0.05, depth));
     return MakeGBuffer(c, kUp, gFrame.waterMaterial, PIXEL_UNLIT);
 }
 
