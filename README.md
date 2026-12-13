@@ -64,9 +64,10 @@
 | `--pitch`, `--distance`, `--fov`, `--yaw-step`, `--yaw-deg`, `--look x,z`, `--target-height`, `--lock-cube x,z` | 카메라와 큐브 |
 | `--no-rt`, `--ao-rays <N>`, `--quality <N>`, `--target-fps <N>` | 레이 트레이싱 끔, AO 레이 수, 품질 단계 고정, 목표 프레임 (0 = 자동 조절 끔) |
 | `--style painterly`, `--stroke`, `--edge-light`, `--hand-line`, `--sky-paint`, `--stars`, `--no-crease` | 아케인풍 칠의 항목별 세기 (0 = 끔) |
+| `--beams <세기>` | 숲의 빛줄기 세기 고정 (0 = 끔. 없으면 숲 연출대로) |
 | `--wind <세기>`, `--wind-dir <도>` | 바람 세기 (0 = 없음, 1 = 기본), 불어 가는 방향 |
 | `--freeze-time <초>`, `--fixed-dt <초>`, `--capture-count <N>` | 바람·물의 시간을 멈춤 / 프레임 시간을 고정 / `--capture-frame`부터 N장을 이어 찍기 (움직임 확인) |
-| `--debug-view <N>` | 확인용 화면 (6 명암 단계, 7 환경광, 8 주변 색, 9 붓결, 10 선 마스크, 11 선 끔, 13 잎을 비쳐 드는 빛) |
+| `--debug-view <N>` | 확인용 화면 (6 명암 단계, 7 환경광, 8 주변 색, 9 붓결, 10 선 마스크, 11 선 끔, 13 잎을 비쳐 드는 빛, 14 빛줄기 마스크) |
 
 시험용 용암 자리를 보려면: `--pos 29,-23.5 --lock-cube 31.5,-20.5`. 시험 숲: `--pos -30,22`.
 
