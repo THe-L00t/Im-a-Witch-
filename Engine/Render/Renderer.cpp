@@ -173,6 +173,7 @@ namespace witch
             bool additive = false;
             bool premultiplied = false;   // 미리 곱한 알파로 덮어 그리기 (외곽선)
             bool screen = false;          // 스크린 합성: 결과 = 바탕 + 빛 × (1 - 바탕). 밝은 바탕 위에서는 빛이 덜 얹힌다 (빛줄기)
+            bool mix = false;             // 지난 값과 섞기: 결과 = 새 값 × k + 지난 값 × (1 - k), k = OMSetBlendFactor (빛줄기 마스크)
             int depthBias = 0;
             float slopeBias = 0.0f;
         };
@@ -190,10 +191,10 @@ namespace witch
 
             for (auto& rt : p.BlendState.RenderTarget)
             {
-                rt.BlendEnable = (d.additive || d.premultiplied || d.screen) ? TRUE : FALSE;
-                rt.SrcBlend = d.screen ? D3D12_BLEND_INV_DEST_COLOR : D3D12_BLEND_ONE;
-                rt.SrcBlendAlpha = d.screen ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
-                rt.DestBlend = rt.DestBlendAlpha = (d.additive || d.screen) ? D3D12_BLEND_ONE
+                rt.BlendEnable = (d.additive || d.premultiplied || d.screen || d.mix) ? TRUE : FALSE;
+                rt.SrcBlend = d.screen ? D3D12_BLEND_INV_DEST_COLOR : d.mix ? D3D12_BLEND_BLEND_FACTOR : D3D12_BLEND_ONE;
+                rt.SrcBlendAlpha = d.screen ? D3D12_BLEND_ZERO : d.mix ? D3D12_BLEND_BLEND_FACTOR : D3D12_BLEND_ONE;
+                rt.DestBlend = rt.DestBlendAlpha = d.mix ? D3D12_BLEND_INV_BLEND_FACTOR : (d.additive || d.screen) ? D3D12_BLEND_ONE
                                                  : d.premultiplied ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ZERO;
                 rt.BlendOp = rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
                 rt.LogicOp = D3D12_LOGIC_OP_NOOP;
@@ -275,6 +276,15 @@ namespace witch
         m_psoGapMap    = post(L"Lighting_PSGapMap", DXGI_FORMAT_R16_FLOAT);
         if (m_rt) m_psoGapMapRT = post(L"Lighting_PSGapMapRT", DXGI_FORMAT_R16_FLOAT);
         m_psoShaftBlur = post(L"Shafts_PSShaftBlur", DXGI_FORMAT_R16G16_FLOAT);
+        {
+            PsoDesc blend{ L"Post_VSFullscreen", L"Shafts_PSShaftShape" };   // 빛줄기의 모양: 지난 것과 섞어 쓴다
+            blend.rtv[0] = DXGI_FORMAT_R16G16_FLOAT;
+            blend.rtvCount = 1;
+            blend.dsv = DXGI_FORMAT_UNKNOWN;
+            blend.depthTest = blend.depthWrite = false;
+            blend.mix = true;
+            m_psoShaftBlend = make(blend);
+        }
         m_psoComposite = post(L"Post_PSComposite", kHdrFormat);
         m_psoBright    = post(L"Post_PSBright", kHdrFormat);
         m_psoBlur      = post(L"Post_PSBlur", kHdrFormat);
@@ -323,6 +333,7 @@ namespace witch
         {
             MakeTarget(m_gapMap, DXGI_FORMAT_R16_FLOAT, kGapMapSize, kGapMapSize);
             MakeTarget(m_shaftTmp, DXGI_FORMAT_R16G16_FLOAT, kGapMapSize, kGapMapSize);
+            MakeTarget(m_shaftTmp2, DXGI_FORMAT_R16G16_FLOAT, kGapMapSize, kGapMapSize);
             MakeTarget(m_shaftMask, DXGI_FORMAT_R16G16_FLOAT, kGapMapSize, kGapMapSize);
         }
 
@@ -1048,14 +1059,23 @@ namespace witch
         FullscreenPass(cl, m_psoResolve.Get(), m_hdr);
         FullscreenPass(cl, m_psoEdge.Get(), m_hdr);   // 외곽선: G버퍼에서 가장자리를 찾아 툰 결과 위에 긋는다
         // 빛줄기 마스크: 수관 아래 평면에서 해가 보이는 곳(틈 지도)을 만들고 두 가지 폭으로 흐린다 (Shafts.hlsl).
-        // 초당 12번만 갱신한다 — 손으로 그린 효과의 박자이고, 바람에 수관이 흔들려도 빛줄기가 자글거리지 않는다.
-        const int64_t step = int64_t(std::floor(double(f.view->time) * 12.0));
-        if (step != m_shaftStep || f.detectBeams)
+        // 매 프레임 만들되 지난 마스크와 섞어 천천히 따라가게 한다 (약 0.35초). 바람에 틈이 열리고 닫혀도 빛줄기가
+        // 자글거리거나 계단으로 튀지 않고 느리게 숨 쉰다. (초당 12번만 갱신해 보니 밝기가 계단으로 바뀌는 것이 보였다.)
+        const float shaftDt = f.view->time - m_shaftTime;
+        if (m_shaftStep < 0 || shaftDt > 0.0f || f.detectBeams)
         {
-            m_shaftStep = step;
+            // 지난 마스크와 섞는 비율. 처음이거나 큐브가 멀리 옮겨졌으면(지도 자리가 달라졌다) 섞지 않는다.
+            const XMFLOAT2 origin = f.constants.gapOrigin;
+            const bool fresh = m_shaftStep < 0 || shaftDt > 1.0f || std::hypot(origin.x - m_shaftOrigin.x, origin.y - m_shaftOrigin.y) > 1.0f;
+            m_shaftStep = 0;
+            m_shaftTime = f.view->time;
+            m_shaftOrigin = origin;
             FullscreenPass(cl, f.rayTraced ? m_psoGapMapRT.Get() : m_psoGapMap.Get(), m_gapMap);
             FullscreenPass(cl, m_psoShaftBlur.Get(), m_shaftTmp, m_gapMap.srv, 0);
-            FullscreenPass(cl, m_psoShaftBlur.Get(), m_shaftMask, m_shaftTmp.srv, 1);
+            FullscreenPass(cl, m_psoShaftBlur.Get(), m_shaftTmp2, m_shaftTmp.srv, 1);
+            const float k = fresh ? 1.0f : std::clamp(1.0f - std::exp(-std::max(shaftDt, 0.0f) / 0.35f), 0.0f, 1.0f), factor[4] = { k, k, k, k };
+            cl->OMSetBlendFactor(factor);
+            FullscreenPass(cl, m_psoShaftBlend.Get(), m_shaftMask, m_shaftTmp2.srv, 0);
             if (f.detectBeams)
                 m_shafts.RequestReadback(cl, m_gapMap.resource.Get(), f.shafts, m_frame);
         }
@@ -1066,7 +1086,7 @@ namespace witch
     // 픽셀마다 시선을 따라 빛줄기 마스크를 적분한다 (깊이 버퍼를 읽어 앞의 물체에서 멈춘다).
     void Renderer::PassShafts(ID3D12GraphicsCommandList* cl, FrameContext& f)
     {
-        if (f.constants.beamStrength <= 0.01f)
+        if (f.constants.beamStrength * f.constants.dayFactor <= 0.01f)   // 숲이 아니거나 밤이면 없다
             return;
         FullscreenPass(cl, m_psoShafts.Get(), m_display);
     }

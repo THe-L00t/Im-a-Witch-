@@ -218,7 +218,7 @@ namespace witch
         ComPtr<ID3D12RootSignature> m_rootSignature;
         ComPtr<ID3D12PipelineState> m_psoMesh, m_psoMeshSolid, m_psoShadow,
                                     m_psoTerrain, m_psoTerrainShadow, m_psoSection, m_psoWater,
-                                    m_psoVisRT, m_psoVisRaster, m_psoDenoise, m_psoResolve, m_psoEdge, m_psoGapMap, m_psoGapMapRT, m_psoShaftBlur, m_psoShafts,
+                                    m_psoVisRT, m_psoVisRaster, m_psoDenoise, m_psoResolve, m_psoEdge, m_psoGapMap, m_psoGapMapRT, m_psoShaftBlur, m_psoShaftBlend, m_psoShafts,
                                     m_psoComposite, m_psoBright, m_psoBlur, m_psoFinal;
 
         MeshPool                       m_meshPool;
@@ -241,8 +241,10 @@ namespace witch
         Target m_bleedA, m_bleedB;                   // 주변 물체 색 — 가시성과 함께 쓰고 함께 거른다
         Target m_hdr, m_display, m_bloomA, m_bloomB;
         Target m_gapMap;                             // 틈 지도 128×128: 수관 아래 평면에서 해가 보이는 곳
-        Target m_shaftTmp, m_shaftMask;              // 빛줄기 마스크 (틈 지도를 좁게·넓게 흐린 것) — Shafts.hlsl
-        int64_t m_shaftStep = -1;                    // 마스크를 마지막으로 갱신한 박자 (초당 12번)
+        Target m_shaftTmp, m_shaftTmp2, m_shaftMask; // 빛줄기 마스크: 틈 지도를 흐린 것 둘 → 빛줄기의 모양 (Shafts.hlsl)
+        int64_t m_shaftStep = -1;                    // -1 = 마스크를 아직 만든 적 없음
+        float   m_shaftTime = 0.0f;                  // 마스크를 마지막으로 갱신한 때
+        DirectX::XMFLOAT2 m_shaftOrigin{ 0, 0 };     // 그때의 지도 시작 자리
         LightShafts m_shafts;
         uint64_t m_frame = 0;
         ComPtr<ID3D12Resource> m_depth, m_shadow;

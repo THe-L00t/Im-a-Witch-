@@ -129,7 +129,7 @@ struct FrameConstants
     float  directLight;    float starStrength;   // 직사광(해·달)이 있는 정도: 해가 지고 달이 뜨는 사이에 0 / 밤하늘 별의 세기 (낮 0)
     // 액체 (물·용암)
     uint   liquidMapIndex; float lavaLight;      // 액체 지도 Texture2D<float4> (Common.hlsli LiquidMap) / 용암이 둘레를 비추는 빛의 세기
-    uint   shaftMaskIndex; float shaftPad;       // 빛줄기 마스크 Texture2D<float2> (Shafts.hlsl: 틈 지도를 좁게·넓게 흐린 것)
+    uint   shaftMaskIndex; float shaftPad;       // 빛줄기 마스크 Texture2D<float2> (Shafts.hlsl: r = 빛줄기의 모양)
 };
 
 struct DrawConstants

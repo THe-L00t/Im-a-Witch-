@@ -153,7 +153,7 @@ float4 PSFinal(PVOut i) : SV_Target
         float d = gFrame.debugView == 1 ? v.g : gFrame.debugView == 2 ? Ramp(0.52, 0.42, v.g) : v.r;
         return float4(d.xxx, 1);
     }
-    if (gFrame.debugView == 14)   // 확인용: 빛줄기 마스크 (화면 왼쪽 위 정사각형. 빨강 = 좁게 흐린 틈, 초록 = 넓게 흐린 트임)
+    if (gFrame.debugView == 14)   // 확인용: 빛줄기 마스크 (화면 왼쪽 정사각형. 빨강 = 빛줄기의 모양)
     {
         const float2 m = i.uv * gFrame.viewportSize / gFrame.viewportSize.y;
         if (m.x < 1.0)
