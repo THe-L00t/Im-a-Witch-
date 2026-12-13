@@ -29,4 +29,6 @@ namespace witch
 
     // 에셋 파일의 전체 경로. 실행 파일 옆의 Assets\, 없으면 위 폴더들의 Assets\를 찾는다 (개발 중에는 저장소 루트의 Assets\).
     std::wstring AssetPath(const std::wstring& relative);
+    // 에셋 폴더의 전체 경로 (끝에 \\ 가 붙는다). 같은 순서로 찾고, 없으면 빈 문자열.
+    std::wstring AssetDirectory(const std::wstring& relative);
 }

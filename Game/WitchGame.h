@@ -31,6 +31,7 @@ namespace witch
     private:
         SceneContext Context();          // 씬에 넘길 엔진 기능·공유 값 묶음
         void ApplyRenderArguments();     // 렌더러 조절값 실행 인자
+        void LoadBrushStrokes();         // 붓 자국 그림을 폴더에서 읽어 렌더러에 넘긴다
 
         Renderer     m_renderer;
         SceneManager m_scenes;

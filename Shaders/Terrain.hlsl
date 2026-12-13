@@ -79,16 +79,29 @@ float3 StrataColor(float3 wp, float along)
 }
 
 // 붓 면 (아케인풍 칠): 지면은 세계 좌표의 칸. 옆면·단면은 가로로 길쭉하게 (지층을 따라 옆으로 칠한 붓질).
-void TerrainStroke(uint material, float3 wp, bool wall, out float stroke, out float alpha)
+// 붓 자국 그림이 켜져 있으면 칸마다 실제 붓 자국을 찍는다 (Common.hlsli StrokePaint): 옆면·단면은 가로로 그은 붓질,
+// 지면은 방향이 없어 칸마다 아무 쪽으로나 돌려 찍는다. N = 면의 법선, dwx·dwy = 세계 좌표의 화면 미분.
+void TerrainStroke(uint material, float3 wp, bool wall, float3 N, float3 dwx, float3 dwy, out float stroke, out float alpha)
 {
     stroke = 0;
     alpha = 1.0;
     GpuMaterial m = LoadMaterial(material);
     if (m.strokeScale > 0 && gFrame.strokeStrength > 0)
     {
+        const float3 scale = (wall ? float3(0.42, 1.3, 0.42) : float3(1.0, 0.55, 1.0)) * m.strokeScale;
         float h, e;
         float3 c;
-        StrokeCell(wp * (wall ? float3(0.42, 1.3, 0.42) : float3(1.0, 0.55, 1.0)) * m.strokeScale, h, e, c);
+        if (gFrame.strokeTexture > 0)
+        {
+            float3 t1 = wall ? cross(kUp, N) : float3(1, 0, 0) - N * N.x;
+            t1 = dot(t1, t1) > 1e-4 ? normalize(t1) : float3(1, 0, 0);
+            const float3 t2 = normalize(cross(N, t1));
+            // 그림 한 장이 길이:폭 = kStampAspect가 되게: 옆면의 칸 좌표는 가로 0.42배·세로 1.3배다. 지면은 늘이지 않은 칸이라 폭을 줄인다 (Mesh.hlsl MeshStroke).
+            const float2 size = wall ? float2(kStampAspect * kStampWide * 0.42 / 1.3, kStampWide) : float2(kStampAspect, 1.0) * (kStampWide * 0.55);
+            StrokePaint(wp * scale, t1, t2, size, wall ? kStampTurn : 6.2832, dwx * scale, dwy * scale, h, e, c);
+        }
+        else
+            StrokeCell(wp * scale, h, e, c);
         stroke = max(h, 1.0 / 255.0);
         alpha = e * 0.9;
     }
@@ -97,11 +110,12 @@ void TerrainStroke(uint material, float3 wp, bool wall, out float stroke, out fl
 GBufferOut PSTerrain(TVOut i)
 {
     ClipToCube(i.wp);
+    const float3 dwx = ddx(i.wp), dwy = ddy(i.wp);
     float3 N = normalize(i.nrm);
     const bool wall = N.y <= 0.6;
     float3 base = wall ? StrataColor(i.wp, i.wp.x + i.wp.z) : GroundColor(i.wp.xz).rgb;
     float stroke, alpha;
-    TerrainStroke(gFrame.groundMaterial, i.wp, wall, stroke, alpha);
+    TerrainStroke(gFrame.groundMaterial, i.wp, wall, N, dwx, dwy, stroke, alpha);
     return MakeGBuffer(base, N, gFrame.groundMaterial, PIXEL_LIT, 0, alpha, stroke);
 }
 
@@ -326,6 +340,7 @@ SVOut VSSection(uint vid : SV_VertexID, uint side : SV_InstanceID)
 
 GBufferOut PSSection(SVOut i)
 {
+    const float3 dwx = ddx(i.wp), dwy = ddy(i.wp);
     float along = i.wp.x + i.wp.z;
     if (i.wp.y > i.surfaceY + 0.001)
     {
@@ -343,6 +358,6 @@ GBufferOut PSSection(SVOut i)
         return MakeGBuffer(lerp(Hex(0x9CC0DE), Hex(0x6F9BC4), d), i.nrm, gFrame.waterMaterial, PIXEL_LIT);
     }
     float stroke, alpha;
-    TerrainStroke(gFrame.sectionMaterial, i.wp, true, stroke, alpha);
+    TerrainStroke(gFrame.sectionMaterial, i.wp, true, normalize(i.nrm), dwx, dwy, stroke, alpha);
     return MakeGBuffer(StrataColor(i.wp, along), i.nrm, gFrame.sectionMaterial, PIXEL_LIT, 0, alpha, stroke);
 }

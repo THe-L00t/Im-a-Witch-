@@ -5,6 +5,9 @@
 #include "Scenes/TitleScene.h"
 #include "Scenes/WorldSelectScene.h"
 
+#include <algorithm>
+#include <filesystem>
+
 namespace witch
 {
     WitchGame::WitchGame()
@@ -21,6 +24,7 @@ namespace witch
     {
         m_renderer.Initialize(GetDevice(), AssetPath(L"Shaders\\"));
         ApplyRenderArguments();
+        LoadBrushStrokes();
 
         m_scenes.Register(std::make_unique<TitleScene>());
         m_scenes.Register(std::make_unique<CustomizeScene>());
@@ -32,6 +36,36 @@ namespace witch
         m_scenes.Request(start == L"title" ? SceneId::Title : start == L"customize" ? SceneId::Customize
                        : start == L"world" ? SceneId::WorldSelect : SceneId::InGame);
         m_tourInterval = uint32_t(CommandLine::GetNumber(L"--scene-tour", 0));
+    }
+
+    // 붓 자국 그림: Assets/Textures/BrushStrokes 의 stroke_*.png 와 grunge_*.png (하위 폴더는 읽지 않는다).
+    // 사용자가 후보에서 별로인 것을 지워 추린 폴더다 — 남은 파일이 곧 목록이다. 폴더가 없거나 비어 있으면 붓 면은 이전처럼 각진 칸으로 칠해진다.
+    void WitchGame::LoadBrushStrokes()
+    {
+        const std::wstring dir = AssetDirectory(L"Textures\\BrushStrokes");
+        if (dir.empty())
+            return;
+        std::vector<std::wstring> files;
+        for (const auto& entry : std::filesystem::directory_iterator(dir))
+        {
+            const std::wstring name = entry.path().filename().wstring();
+            if (entry.is_regular_file() && entry.path().extension() == L".png" && (name.rfind(L"stroke_", 0) == 0 || name.rfind(L"grunge_", 0) == 0))
+                files.push_back(entry.path().wstring());
+        }
+        std::sort(files.begin(), files.end());   // 순서를 고정한다 (칸이 고르는 번호가 실행마다 같게)
+        std::vector<TextureData> strokes;
+        for (const std::wstring& file : files)
+        {
+            TextureData t = LoadTextureFile(file);
+            t.srgb = false;
+            if (!strokes.empty() && (t.width != strokes[0].width || t.height != strokes[0].height))
+            {
+                LogLine(L"[witch] 붓 자국 그림의 크기가 달라 건너뜀: %s (%ux%u)", file.c_str(), t.width, t.height);
+                continue;
+            }
+            strokes.push_back(std::move(t));
+        }
+        m_renderer.SetBrushStrokes(strokes);
     }
 
     void WitchGame::ApplyRenderArguments()
@@ -69,6 +103,7 @@ namespace witch
         s.edgeLight = float(CommandLine::GetNumber(L"--edge-light", s.edgeLight));
         s.handLine = float(CommandLine::GetNumber(L"--hand-line", s.handLine));
         s.skyPaint = float(CommandLine::GetNumber(L"--sky-paint", s.skyPaint));
+        s.strokeTexture = float(CommandLine::GetNumber(L"--stroke-tex", s.strokeTexture));   // 0 = 붓 자국 그림 끔 (각진 칸, 비교용)
         s.starStrength = float(CommandLine::GetNumber(L"--stars", s.starStrength));
         s.bounceStrength = float(CommandLine::GetNumber(L"--bounce", s.bounceStrength));
         s.bleedStrength = float(CommandLine::GetNumber(L"--bleed", s.bleedStrength));

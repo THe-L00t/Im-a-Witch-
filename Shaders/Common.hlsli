@@ -295,6 +295,80 @@ void StrokeAxis(float3 n, float3 flow, float k, out float3 u, out float s)
 float3 StrokeSquash(float3 p, float3 u, float s)   { return p - u * (dot(p, u) * (1.0 - s)); }
 float3 StrokeUnsquash(float3 q, float3 u, float s) { return q + u * (dot(q, u) * (1.0 / s - 1.0)); }
 
+// ── 붓 자국 그림 ────────────────────────────────────────────────
+// 칸마다 실제 붓 자국 하나를 찍는다 (사용자 지시 2026-12-14. 그림은 사용자가 고른 실제 붓 자국들 — Assets/Textures/BrushStrokes).
+//   "칸 하나 = 붓질 한 번 = 한 가지 색·한 방향의 면"은 그대로다. 달라지는 것은 칸의 모양이다:
+//   각진 다각형이 아니라 그 붓 자국의 모양(끊기는 끝, 붓털이 지나간 결, 마른 붓의 빈 줄)이 된다.
+//   - 붓 자국은 칸보다 크게 찍혀 이웃과 겹친다. 겹친 곳에서는 나중에 칠한 것이 위에 온다 (칠한 순서는 칸마다 정해진 값).
+//   - 물감이 묻지 않은 자리(마른 붓의 빈 줄, 붓 자국의 바깥)로는 아래에 칠한 붓 자국이, 아무것도 없으면 바탕 칸이 보인다.
+//   - 섞지 않는다. 픽셀마다 붓 자국 하나를 고른다 (G버퍼에 칸 값 하나만 넘어간다). 가까운 칸 셋만 보므로 그림 읽기는 많아야 세 번이다.
+//   p = 칸 좌표 (StrokeCell에 넣는 것과 같은 값), t1 = 붓이 지나가는 방향, t2 = 가로지르는 방향 (둘 다 면 위의 단위 벡터),
+//   size = 그림 한 장이 덮는 크기 (칸 단위: 길이, 폭), turn = 칸마다 돌려 찍는 각의 범위 (rad), dpx·dpy = p의 화면 미분 (밉을 고른다).
+//   h = 고른 칸의 값 (StrokeCell의 h와 같은 값), thick = 그 자리 물감의 두께 0~1 (바탕 칸은 kStrokeBase), center = 그 칸의 중심.
+static const float kStrokeCut = 0.40;     // 물감이 이보다 옅은 자리는 그 붓 자국이 없는 것으로 친다
+static const float kStrokeBase = 0.70;    // 바탕 칸의 두께 값 (툰 결정 패스에서 변화 없음이 되는 값)
+static const float kStampWide = 1.7;      // 그림 한 장의 폭 (칸 단위). 칸보다 넓어야 이웃과 겹친다
+static const float kStampAspect = 2.2;    // 그림 한 장의 길이 ÷ 폭 (물체 위에서)
+static const float kStampTurn = 0.45;     // 방향이 있는 붓 자국을 칸마다 돌리는 각의 범위 (rad, ±13°)
+void StrokePaint(float3 p, float3 t1, float3 t2, float2 size, float turn, float3 dpx, float3 dpy, out float h, out float thick, out float3 center)
+{
+    p += 0.10 * (float3(GradNoise3(p * 1.7 + 5.3), GradNoise3(p * 1.7 + 23.1), GradNoise3(p * 1.7 + 47.9)) - 0.5) * 2.0;   // StrokeCell과 같은 흔들기 → 같은 칸
+    const float3 ip = floor(p), fp = frac(p);
+    float3 near3 = 1e9;                       // 가까운 칸 셋까지의 거리² (가까운 순)
+    float3 id0 = 0, id1 = 0, id2 = 0;         // 그 칸들의 번호
+    float3 r0 = 0, r1 = 0, r2 = 0;            // 칸 중심 − p
+    [loop] for (int z = -1; z <= 1; ++z)
+        [loop] for (int y = -1; y <= 1; ++y)
+            [loop] for (int x = -1; x <= 1; ++x)
+            {
+                const float3 g = float3(x, y, z);
+                const float3 r = g + (Hash33(ip + g) * 0.5 + 0.5) - fp;
+                const float d = dot(r, r);
+                if (d < near3.x)      { near3 = float3(d, near3.xy); id2 = id1; r2 = r1; id1 = id0; r1 = r0; id0 = ip + g; r0 = r; }
+                else if (d < near3.y) { near3.yz = float2(d, near3.y); id2 = id1; r2 = r1; id1 = ip + g; r1 = r; }
+                else if (d < near3.z) { near3.z = d; id2 = ip + g; r2 = r; }
+            }
+    float3 ids[3], rel[3];                    // (const 배열을 변수로 초기화하면 값이 0으로 들어간다 — 하나씩 넣는다)
+    ids[0] = id0; ids[1] = id1; ids[2] = id2;
+    rel[0] = r0;  rel[1] = r1;  rel[2] = r2;
+    // 바탕: 가장 가까운 칸
+    h = Hash31(id0 * 1.37 + 11.5);
+    thick = kStrokeBase;
+    center = p + r0;
+    Texture2DArray<float> strokes = ResourceDescriptorHeap[gFrame.strokeTexIndex];
+    const float2 px = float2(dot(dpx, t1), dot(dpx, t2)), py = float2(dot(dpy, t1), dot(dpy, t2));
+    float top = -1.0;                         // 지금까지 고른 붓 자국의 칠한 순서
+    [unroll] for (int k = 0; k < 3; ++k)
+    {
+        const float hk = Hash31(ids[k] * 1.37 + 11.5);
+        const float3 rnd = Hash33(ids[k] * 0.731 + 3.7) * 0.5 + 0.5;
+        const float order = frac(hk * 61.7 + rnd.z * 7.3);
+        if (order > top)
+        {
+            float sn, cs;
+            sincos((rnd.x - 0.5) * turn, sn, cs);
+            // 좌우·위아래를 뒤집어 같은 그림도 달리 보이게 한다. 크기도 조금씩 다르다.
+            const float2 inv = float2(frac(hk * 57.31) < 0.5 ? -1.0 : 1.0, frac(hk * 23.17) < 0.5 ? -1.0 : 1.0) / (size * lerp(0.85, 1.20, rnd.y));
+            const float2 q = float2(dot(rel[k], t1), dot(rel[k], t2)) * -1.0;   // 칸 중심에서 본 이 픽셀의 자리
+            const float2 uv = float2(q.x * cs + q.y * sn, q.y * cs - q.x * sn) * inv;
+            if (all(abs(uv) < 0.5))
+            {
+                const uint slice = min(uint(frac(hk * 173.3 + rnd.x * 31.7) * gFrame.strokeTexCount), gFrame.strokeTexCount - 1);
+                const float cov = strokes.SampleGrad(gAnisoWrap, float3(uv + 0.5, slice),
+                                                     float2(px.x * cs + px.y * sn, px.y * cs - px.x * sn) * inv,
+                                                     float2(py.x * cs + py.y * sn, py.y * cs - py.x * sn) * inv);
+                if (cov > kStrokeCut)
+                {
+                    top = order;
+                    h = hk;
+                    thick = cov;
+                    center = p + rel[k];
+                }
+            }
+        }
+    }
+}
+
 // ── 그림자 ──────────────────────────────────────────────────────
 // 그림자 맵 비교 한 번 (섞지 않음: 0 또는 1). 반그림자·PCF 없음.
 float ShadowMapBinary(float3 wp, float3 n)

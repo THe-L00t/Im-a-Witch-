@@ -222,6 +222,7 @@ def paint(src_dir):
 # 갈래: 붓 자국은 후보 폴더에, 얼룩·번짐·튄 자국은 splatters/ 에 둔다 (눈으로 보고 갈랐다).
 PACK_PAGE = "https://opengameart.org/content/100-grunge-brushstrokes-and-splatters-set"
 PACK_STROKES = set(range(0, 44)) | {75, 77}          # 붓 자국인 것. 나머지는 얼룩·번짐
+PACK_DROPPED = {0, 18, 19, 30, 31}                   # 사용자가 후보에서 뺀 것 (2026-12-14). 다시 만들지 않는다
 
 
 def lie_flat(cov, min_ratio):
@@ -253,6 +254,8 @@ def pack(zip_path):
     os.makedirs(os.path.join(OUT, "splatters"), exist_ok=True)
     groups, lines = {"": [], "splatters": []}, []
     for n in range(103):
+        if n in PACK_DROPPED:
+            continue
         im = Image.open(io.BytesIO(z.read("grunge_brushes/normal_opacity/brush%03d.png" % n))).convert("RGBA")
         a = np.asarray(im.getchannel("A"), dtype=np.float32) / 255.0
         cov = np.clip(a / max(np.percentile(a[a > 0.1], 92), 1e-3), 0, 1)       # 가장 짙은 곳을 흰색으로
@@ -301,6 +304,7 @@ OpenGameArt의 "100 grunge brushstrokes and splatters set" (`grunge_brushes.zip`
 - **라이선스:** 그 페이지의 표기를 따른다. 검색 결과에는 CC0로 나온다. 페이지가 자동 접근을 막아 이 목록을 만든 쪽(Claude)은 페이지를 직접 읽지 못했고, 압축 파일 안에는 라이선스 글이 없다. **배포 전에 페이지에서 한 번 확인할 것.**
 - **가공:** 묶음의 `normal_opacity` 판(물감의 짙고 옅음이 남아 있다)의 알파를 값으로 썼다. 가장 짙은 곳이 흰색이 되게 밝기를 맞추고, 길쭉한 것은 가로로 눕혔다 (표의 "돌린 각도").
 - **갈래:** 붓 자국은 이 폴더에, 얼룩·번짐·튄 자국은 `splatters/`에 두었다. 눈으로 보고 가른 것이라, 옮기고 싶은 것은 옮기면 된다.
+- **뺀 것:** 사용자가 후보에서 뺀 것(스크립트의 `PACK_DROPPED`)은 이 목록에 없다.
 - **다시 만들기:** `python tools/make_brush_strokes.py pack <grunge_brushes.zip>`
 
 | 파일 | 묶음 안의 이름 | 갈래 | 원본 크기 (픽셀) | 배율 | 돌린 각도 |

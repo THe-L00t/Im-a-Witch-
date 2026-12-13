@@ -503,6 +503,56 @@ namespace witch
         return m_textures.back().srv + 1;   // 0은 "텍스처 없음"
     }
 
+    void Renderer::SetBrushStrokes(const std::vector<TextureData>& strokes)
+    {
+        m_strokeCount = 0;
+        if (strokes.empty())
+            return;
+        const uint32_t w = strokes[0].width, h = strokes[0].height;
+        for (const TextureData& t : strokes)
+            if (t.width != w || t.height != h || t.rgba.size() != size_t(w) * h * 4)
+                throw std::runtime_error("SetBrushStrokes: strokes must share one size");
+        UINT16 mips = 1;
+        for (uint32_t s = std::max(w, h); s > 1; s >>= 1)
+            ++mips;
+        const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        m_strokeTex = m_device->CreateTexture2D(DXGI_FORMAT_R8_UNORM, w, h, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                nullptr, mips, static_cast<UINT16>(strokes.size()));
+        std::vector<uint8_t> cur, next;
+        for (size_t i = 0; i < strokes.size(); ++i)
+        {
+            cur.resize(size_t(w) * h);
+            for (size_t p = 0; p < cur.size(); ++p)
+                cur[p] = strokes[i].rgba[p * 4];
+            uint32_t cw = w, ch = h;
+            for (UINT16 mip = 0; mip < mips; ++mip)
+            {
+                // 배열 텍스처의 조각 번호 = 밉 + 장 × 밉 수
+                m_device->UploadTexture2D(m_strokeTex.Get(), cur.data(), cw, read, static_cast<UINT>(i) * mips + mip);
+                if (mip + 1 == mips)
+                    break;
+                const uint32_t nw = std::max(1u, cw / 2), nh = std::max(1u, ch / 2);   // 2×2 평균으로 절반
+                next.resize(size_t(nw) * nh);
+                for (uint32_t y = 0; y < nh; ++y)
+                {
+                    const uint32_t y0 = std::min(y * 2, ch - 1), y1 = std::min(y * 2 + 1, ch - 1);
+                    for (uint32_t x = 0; x < nw; ++x)
+                    {
+                        const uint32_t x0 = std::min(x * 2, cw - 1), x1 = std::min(x * 2 + 1, cw - 1);
+                        next[size_t(y) * nw + x] = static_cast<uint8_t>((cur[size_t(y0) * cw + x0] + cur[size_t(y0) * cw + x1] +
+                                                                         cur[size_t(y1) * cw + x0] + cur[size_t(y1) * cw + x1] + 2) / 4);
+                    }
+                }
+                cur.swap(next);
+                cw = nw;
+                ch = nh;
+            }
+        }
+        m_strokeSrv = m_device->CreateTextureArraySrv(m_strokeTex.Get(), DXGI_FORMAT_R8_UNORM);
+        m_strokeCount = static_cast<uint32_t>(strokes.size());
+        LogLine(L"[render] 붓 자국 그림 %u장 (%ux%u, 밉 %u단)", m_strokeCount, w, h, unsigned(mips));
+    }
+
     XMFLOAT3 Renderer::TextureAverage(uint32_t texture) const
     {
         for (const TextureEntry& e : m_textures)
@@ -960,6 +1010,9 @@ namespace witch
         fc.edgeLight = s.edgeLight;
         fc.handLine = s.handLine;
         fc.skyPaint = s.skyPaint;
+        fc.strokeTexIndex = m_strokeSrv;
+        fc.strokeTexCount = m_strokeCount;
+        fc.strokeTexture = m_strokeCount > 0 ? s.strokeTexture : 0.0f;
         fc.directLight = L.directLight;
         fc.starStrength = s.starStrength * L.starlight;
         fc.sunSoftTan = std::tan(XMConvertToRadians(s.sunSoftDeg));

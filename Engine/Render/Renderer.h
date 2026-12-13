@@ -114,6 +114,10 @@ namespace witch
         float    edgeLight = 1.0f;       // 볼록한 모서리에 긋는 빛 (0 = 없음)
         float    handLine = 1.0f;        // 손 선: 외곽선 굵기를 흔들고 빛 받는 쪽을 가늘게 (0 = 고른 굵기)
         float    skyPaint = 1.0f;        // 하늘의 붓 자국과 구름 (0 = 그라데이션만)
+        // 붓 자국 그림 (사용자 지시 2026-12-14: 사용자가 고른 실제 붓 자국 텍스처를 붓 면에 적용).
+        //   붓 면의 칸마다 실제 붓 자국 하나를 찍는다 → 칸이 각진 다각형이 아니라 붓 자국의 모양(끊기는 끝, 붓털 결)이 된다.
+        //   0 = 끔 (이전처럼 각진 칸). 그림이 없으면(SetBrushStrokes를 부르지 않았으면) 이 값과 상관없이 꺼진다.
+        float    strokeTexture = 1.0f;
         float    starStrength = 1.0f;    // 밤하늘 별의 세기 (0 = 끔). 언제 보이는지는 Lighting.starlight가 정한다
         // 목표 프레임 지키기 (사용자 지시 2026-12-12: FHD, RTX 20 계열 이상에서 60프레임 — 기획안 11.3 C2·C3).
         //   프레임 시간이 목표를 넘으면 품질 단계를 한 칸씩 낮춘다: AO 레이 수를 줄이고, 그래도 넘으면 내부 렌더 해상도를 낮춘다
@@ -147,6 +151,10 @@ namespace witch
         const gpu::GpuMaterial& Material(uint32_t id) const { return m_materials[id]; }
         // 그 메시가 바람에 움직이는 방식 (풀·꽃 = 기울임, 나무의 가지 묶음 = 붙는 점에서 돌기). 정하지 않은 메시는 움직이지 않는다.
         void SetMeshWind(uint32_t mesh, const MeshWind& wind);
+        // 붓 자국 그림들을 올린다. 붓 면이 칸마다 하나씩 골라 찍는다 (Common.hlsli StrokePaint).
+        //   모두 같은 크기여야 하고, R 채널 = 물감이 덮은 정도 (흰색 = 물감), 붓이 지나간 방향이 가로, 테두리는 검정.
+        void SetBrushStrokes(const std::vector<TextureData>& strokes);
+        uint32_t BrushStrokeCount() const { return m_strokeCount; }
 
         // 지형 지정. 큐브 크기로 지형 격자·단면 벽 크기가 정해진다.
         // waterLevel·groundColor·liquid는 높이맵과 같은 크기 (수면 높이 / 지면 색 RGBA8 선형 /
@@ -234,6 +242,8 @@ namespace witch
             DirectX::XMFLOAT3      average{ 1, 1, 1 };
         };
         std::vector<TextureEntry>      m_textures;
+        ComPtr<ID3D12Resource>         m_strokeTex;          // 붓 자국 그림: Texture2DArray R8, 장마다 붓 자국 하나
+        uint32_t                       m_strokeSrv = 0, m_strokeCount = 0;
 
         // 렌더 타깃
         Target m_gAlbedo, m_gNormal, m_gMaterial;     // G버퍼

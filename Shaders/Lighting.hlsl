@@ -324,6 +324,7 @@ float3 CutHighlight(GpuMaterial m, float3 c, float3 N, float3 wp, float lit)
     return lerp(c, float3(1.6, 1.55, 1.4) * gFrame.litColor / float3(1.07, 1.0, 0.90), s);
 }
 
+static const float kStrokeRelief = 3.0;   // 붓 자국 그림의 물감 두께가 밝기·채도를 흔드는 세기 (두께 1에서 밝기 약 +3%)
 float4 PSResolve(PVOut i) : SV_Target
 {
     int2 px = int2(i.pos.xy);
@@ -365,8 +366,13 @@ float4 PSResolve(PVOut i) : SV_Target
         N = normalize(N + (T * cos(a) + B * sin(a)) * tilt);
         brush = (r.x * 2.0 - 1.0) * amt * 1.5;    // 덧칠 색: 칸마다 밝기 ±5%, 채도 ±15%. 색상은 ±2°만 (아케인: 색을 엄격히 통제)
         brushHue = 0.35;
-        // 칸 가장자리는 아주 살짝 어둡게 (겹쳐 칠한 붓 자국의 경계). 세게 하면 스테인드글라스처럼 보인다
-        albedo *= 1.0 - 0.03 * amt * (1.0 - smoothstep(0.0, 0.5, ga.a / 0.9));
+        if (gFrame.strokeTexture > 0)
+            // 붓 자국 그림: G버퍼 알파 = 그 자리 물감의 두께 (Common.hlsli StrokePaint). 물감이 두꺼운 줄은 조금 밝고 진하게,
+            // 옅은 줄은 그 반대로 칠한다 → 붓 자국 안에 붓털이 지나간 결이 보인다. 바탕 칸(kStrokeBase)은 변화가 없다.
+            brush += (ga.a / 0.9 - kStrokeBase) * kStrokeRelief * amt * gFrame.strokeTexture;
+        else
+            // 칸 가장자리는 아주 살짝 어둡게 (겹쳐 칠한 붓 자국의 경계). 세게 하면 스테인드글라스처럼 보인다
+            albedo *= 1.0 - 0.03 * amt * (1.0 - smoothstep(0.0, 0.5, ga.a / 0.9));
     }
     else if (m.brushAmount > 0)
     {
@@ -377,6 +383,10 @@ float4 PSResolve(PVOut i) : SV_Target
     PaintOut t = PainterShade(albedo, m, N, s.P, underground, vis.r, vis.g, bleed, brush, brushHue);
     if (gFrame.debugView == 13)  // 확인용: 잎을 비쳐 드는 빛의 양
         return float4(t.through.xxx, 1);
+    if (gFrame.debugView == 15)  // 확인용: 붓 자국 그림의 물감 두께 (붓 면이 없는 곳은 검정)
+        return float4((s.stroke > 0 ? ga.a / 0.9 : 0.0).xxx, 1);
+    if (gFrame.debugView == 16)  // 확인용: 붓 자국(칸)마다 다른 색 (붓 면이 없는 곳은 검정)
+        return float4(s.stroke > 0 ? frac(s.stroke * float3(127.1, 311.7, 74.7)) : 0.0.xxx, 1);
     if (gFrame.debugView == 9)   // 확인용: 붓결 값
         return float4((brush * 0.5 + 0.5).xxx, 1);
     if (gFrame.debugView == 8)   // 확인용: 주변 물체 색에서 온 빛 (4배 밝게)

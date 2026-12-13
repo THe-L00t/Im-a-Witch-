@@ -412,6 +412,17 @@ namespace witch::rhi
         return CreateSrv(texture, d);
     }
 
+    uint32_t Device::CreateTextureArraySrv(ID3D12Resource* texture, DXGI_FORMAT format)
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC d{};
+        d.Format = format;
+        d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        d.Texture2DArray.MipLevels = UINT(-1);   // 가진 밉 전부
+        d.Texture2DArray.ArraySize = texture->GetDesc().DepthOrArraySize;
+        return CreateSrv(texture, d);
+    }
+
     uint32_t Device::CreateAccelerationStructureSrv(D3D12_GPU_VIRTUAL_ADDRESS address)
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC d{};
@@ -447,10 +458,10 @@ namespace witch::rhi
 
     ComPtr<ID3D12Resource> Device::CreateTexture2D(DXGI_FORMAT format, UINT width, UINT height,
                                                    D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES initialState,
-                                                   const D3D12_CLEAR_VALUE* clear, UINT16 mipLevels)
+                                                   const D3D12_CLEAR_VALUE* clear, UINT16 mipLevels, UINT16 arraySize)
     {
         auto hp = dx::HeapProps(D3D12_HEAP_TYPE_DEFAULT);
-        auto desc = dx::Tex2DDesc(format, width, height, flags, mipLevels);
+        auto desc = dx::Tex2DDesc(format, width, height, flags, mipLevels, arraySize);
         ComPtr<ID3D12Resource> r;
         WITCH_CHECK(m_device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, initialState, clear, IID_PPV_ARGS(&r)));
         return r;

@@ -65,6 +65,7 @@ namespace witch::rhi
         uint32_t CreateStructuredSrv(ID3D12Resource* buffer, UINT elementCount, UINT stride);
         uint32_t CreateRawSrv(ID3D12Resource* buffer, UINT64 byteSize);
         uint32_t CreateTextureSrv(ID3D12Resource* texture, DXGI_FORMAT format);
+        uint32_t CreateTextureArraySrv(ID3D12Resource* texture, DXGI_FORMAT format);   // Texture2DArray (장 수는 자원에서 읽는다)
         uint32_t CreateAccelerationStructureSrv(D3D12_GPU_VIRTUAL_ADDRESS address);
 
         // 인라인 레이 트레이싱 (DXR 1.1, RayQuery). 없으면 그림자 맵·화면공간 AO로 대체한다.
@@ -78,7 +79,7 @@ namespace witch::rhi
         ComPtr<ID3D12Resource> CreateBufferInState(UINT64 size, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state);
         ComPtr<ID3D12Resource> CreateTexture2D(DXGI_FORMAT format, UINT width, UINT height,
                                                D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES initialState,
-                                               const D3D12_CLEAR_VALUE* clear = nullptr, UINT16 mipLevels = 1);
+                                               const D3D12_CLEAR_VALUE* clear = nullptr, UINT16 mipLevels = 1, UINT16 arraySize = 1);
 
         // 정적 버퍼의 일부를 채운다. 다음 BeginFrame에서 복사되고, 그 프레임 안에서 readState로 읽을 수 있다.
         // (버퍼는 명령 목록이 끝나면 COMMON으로 돌아가고, 다음 프레임에 읽을 때 자동 승격된다.)

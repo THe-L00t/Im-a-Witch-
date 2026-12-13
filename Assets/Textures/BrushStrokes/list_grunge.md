@@ -1,4 +1,4 @@
-# grunge_* — 붓 자국 묶음에서 온 것 (붓 자국 46개, 얼룩·번짐 57개)
+# grunge_* — 붓 자국 묶음에서 온 것 (붓 자국 41개, 얼룩·번짐 57개)
 
 OpenGameArt의 "100 grunge brushstrokes and splatters set" (`grunge_brushes.zip`, 103장)을 바꾼 것이다. 수채 붓 자국과 얼룩을 스캔한 그림이다.
 
@@ -6,11 +6,11 @@ OpenGameArt의 "100 grunge brushstrokes and splatters set" (`grunge_brushes.zip`
 - **라이선스:** 그 페이지의 표기를 따른다. 검색 결과에는 CC0로 나온다. 페이지가 자동 접근을 막아 이 목록을 만든 쪽(Claude)은 페이지를 직접 읽지 못했고, 압축 파일 안에는 라이선스 글이 없다. **배포 전에 페이지에서 한 번 확인할 것.**
 - **가공:** 묶음의 `normal_opacity` 판(물감의 짙고 옅음이 남아 있다)의 알파를 값으로 썼다. 가장 짙은 곳이 흰색이 되게 밝기를 맞추고, 길쭉한 것은 가로로 눕혔다 (표의 "돌린 각도").
 - **갈래:** 붓 자국은 이 폴더에, 얼룩·번짐·튄 자국은 `splatters/`에 두었다. 눈으로 보고 가른 것이라, 옮기고 싶은 것은 옮기면 된다.
+- **뺀 것:** 사용자가 후보에서 뺀 것(스크립트의 `PACK_DROPPED`)은 이 목록에 없다.
 - **다시 만들기:** `python tools/make_brush_strokes.py pack <grunge_brushes.zip>`
 
 | 파일 | 묶음 안의 이름 | 갈래 | 원본 크기 (픽셀) | 배율 | 돌린 각도 |
 |---|---|---|---|---|---|
-| `grunge_000.png` | `brush000.png` | 붓 자국 | 620 × 769 | 0.37 | 87° |
 | `grunge_001.png` | `brush001.png` | 붓 자국 | 698 × 359 | 0.71 | 17° |
 | `grunge_002.png` | `brush002.png` | 붓 자국 | 422 × 546 | 0.85 | 61° |
 | `grunge_003.png` | `brush003.png` | 붓 자국 | 556 × 613 | 0.65 | 54° |
@@ -28,8 +28,6 @@ OpenGameArt의 "100 grunge brushstrokes and splatters set" (`grunge_brushes.zip`
 | `grunge_015.png` | `brush015.png` | 붓 자국 | 557 × 469 | 0.43 | -86° |
 | `grunge_016.png` | `brush016.png` | 붓 자국 | 558 × 746 | 0.46 | 79° |
 | `grunge_017.png` | `brush017.png` | 붓 자국 | 808 × 844 | 0.34 | 67° |
-| `grunge_018.png` | `brush018.png` | 붓 자국 | 988 × 1324 | 0.23 | -88° |
-| `grunge_019.png` | `brush019.png` | 붓 자국 | 608 × 592 | 0.39 | 10° |
 | `grunge_020.png` | `brush020.png` | 붓 자국 | 321 × 484 | 0.54 | 40° |
 | `grunge_021.png` | `brush021.png` | 붓 자국 | 394 × 949 | 0.54 | 80° |
 | `grunge_022.png` | `brush022.png` | 붓 자국 | 788 × 1115 | 0.39 | 62° |
@@ -40,8 +38,6 @@ OpenGameArt의 "100 grunge brushstrokes and splatters set" (`grunge_brushes.zip`
 | `grunge_027.png` | `brush027.png` | 붓 자국 | 931 × 1108 | 0.40 | 62° |
 | `grunge_028.png` | `brush028.png` | 붓 자국 | 414 × 675 | 0.66 | 80° |
 | `grunge_029.png` | `brush029.png` | 붓 자국 | 424 × 248 | 0.97 | -7° |
-| `grunge_030.png` | `brush030.png` | 붓 자국 | 605 × 349 | 0.42 | 51° |
-| `grunge_031.png` | `brush031.png` | 붓 자국 | 447 × 320 | 0.58 | 61° |
 | `grunge_032.png` | `brush032.png` | 붓 자국 | 555 × 699 | 0.44 | 67° |
 | `grunge_033.png` | `brush033.png` | 붓 자국 | 748 × 1407 | 0.32 | 60° |
 | `grunge_034.png` | `brush034.png` | 붓 자국 | 834 × 910 | 0.29 | 24° |

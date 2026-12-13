@@ -97,7 +97,7 @@ struct FrameConstants
 
     float2 bloomTexel;          // 1 / 블룸 해상도
     float bloomSigma;           // 1/4 해상도 픽셀 단위
-    uint  debugView;            // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 5 그림자 끈 최종, 6 명암 단계, 7 환경광, 8 주변 물체 색, 9 붓결, 10 외곽선 마스크, 11 외곽선 끔, 13 잎을 비쳐 드는 빛, 14 빛줄기 마스크 (확인용)
+    uint  debugView;            // 0 보통, 1 AO, 2 AO 띠, 3 그림자, 5 그림자 끈 최종, 6 명암 단계, 7 환경광, 8 주변 물체 색, 9 붓결, 10 외곽선 마스크, 11 외곽선 끔, 13 잎을 비쳐 드는 빛, 14 빛줄기 마스크, 15 붓 자국의 물감 두께, 16 붓 자국마다 다른 색 (확인용)
 
     uint  groundMaterial;       // 지형·단면 벽·물 재질 번호 (렌더러 내장)
     uint  sectionMaterial;
@@ -130,6 +130,9 @@ struct FrameConstants
     // 액체 (물·용암)
     uint   liquidMapIndex; float lavaLight;      // 액체 지도 Texture2D<float4> (Common.hlsli LiquidMap) / 용암이 둘레를 비추는 빛의 세기
     uint   shaftMaskIndex; float shaftPad;       // 빛줄기 마스크 Texture2D<float2> (Shafts.hlsl: r = 빛줄기의 모양)
+    // 붓 자국 그림 (Assets/Textures/BrushStrokes — 실제 붓 자국들. Common.hlsli StrokePaint)
+    uint   strokeTexIndex; uint  strokeTexCount; // Texture2DArray<float>: 장마다 붓 자국 하나 (값 = 물감이 덮은 정도, 붓이 지나간 방향이 가로) / 장 수
+    float  strokeTexture;  float strokePad;      // 붓 면의 칸에 붓 자국 그림을 찍는 정도 (0 = 끔: 이전처럼 각진 칸)
 };
 
 struct DrawConstants

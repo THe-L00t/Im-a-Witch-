@@ -132,4 +132,18 @@ namespace witch
         }
         return ExeDirectory() + L"Assets\\" + relative;   // 못 찾으면 기본 자리를 돌려준다 (읽는 쪽이 오류를 낸다)
     }
+
+    std::wstring AssetDirectory(const std::wstring& relative)
+    {
+        std::wstring dir = ExeDirectory();
+        for (int up = 0; up < 5; ++up)
+        {
+            const std::wstring candidate = dir + L"Assets\\" + relative;
+            const DWORD a = GetFileAttributesW(candidate.c_str());
+            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+                return candidate + L"\\";
+            dir += L"..\\";
+        }
+        return {};
+    }
 }

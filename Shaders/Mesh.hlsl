@@ -188,8 +188,10 @@ float LocalBrush(GpuMaterial m, float3 lp)
 // 붓 면 (아케인풍 칠): 물체 좌표에 깔린 붓 자국 칸. 형태를 따라 길쭉하다 (Common.hlsli StrokeAxis).
 // 재질에 붓 면이 없거나(식물·물) 꺼져 있으면 stroke = 0이고 alpha는 이전과 같은 붓결 값이다.
 // center = 그 칸 중심의 물체 좌표. 기본색을 칸 중심에서 한 번만 읽으면 칸 전체가 한 가지 색이 된다 (한 번의 붓질 = 한 색).
+// 붓 자국 그림이 켜져 있으면 칸마다 실제 붓 자국을 찍는다 (Common.hlsli StrokePaint). 그때 alpha = 그 자리 물감의 두께.
+// dlx·dly = 물체 좌표의 화면 미분 (그림의 밉을 고른다. 픽셀 셰이더 머리에서 구해 넘긴다).
 static const float kStrokeLong = 2.4;   // 붓 자국의 길이 ÷ 폭
-void MeshStroke(GpuMaterial m, float3 lp, float3 ln, float3 flow, float3 ioff, out float stroke, out float alpha, out float3 center)
+void MeshStroke(GpuMaterial m, float3 lp, float3 ln, float3 flow, float3 ioff, float3 dlx, float3 dly, out float stroke, out float alpha, out float3 center)
 {
     stroke = 0;
     alpha = LocalBrush(m, lp);
@@ -198,10 +200,33 @@ void MeshStroke(GpuMaterial m, float3 lp, float3 ln, float3 flow, float3 ioff, o
     {
         float3 u;
         float s;
-        StrokeAxis(normalize(ln), flow, kStrokeLong, u, s);
+        const float3 n = normalize(ln);
+        StrokeAxis(n, flow, kStrokeLong, u, s);
+        const float3 q = (StrokeSquash(lp, u, s) + ioff) * m.strokeScale;
         float h, e;
         float3 c;
-        StrokeCell((StrokeSquash(lp, u, s) + ioff) * m.strokeScale, h, e, c);
+        if (gFrame.strokeTexture > 0)
+        {
+            // 붓이 지나가는 방향 = 칸을 늘인 축. 늘이지 않은 칸(위·아래를 보는 면에 방향이 없을 때)에는 방향이 없으므로
+            // 물체의 x축을 면에 눕힌 것을 기준으로 삼고, 칸마다 아무 쪽으로나 돌려 찍는다 (톡톡 찍은 붓질).
+            const float lay = saturate((1.0 - s) / (1.0 - 1.0 / kStrokeLong));   // 1 = 다 늘인 칸, 0 = 늘이지 않은 칸
+            float3 t1 = u;
+            if (lay < 0.05)
+            {
+                t1 = float3(1, 0, 0) - n * n.x;
+                if (dot(t1, t1) < 0.05)
+                    t1 = float3(0, 0, 1) - n * n.z;
+                t1 = normalize(t1);
+            }
+            const float3 t2 = normalize(cross(n, t1));
+            // 그림 한 장이 물체 위에서 길이:폭 = kStampAspect가 되게 칸 좌표의 크기를 정한다 (칸 좌표는 늘인 축으로 s배 줄어 있다).
+            // 늘이지 않은 칸에서는 폭을 줄인다 — 그대로면 길이가 칸 넷을 넘어 가까운 칸 셋 밖으로 나간다.
+            const float wide = kStampWide * lerp(0.55, 1.0, lay);
+            StrokePaint(q, t1, t2, float2(kStampAspect * wide * s, wide), lerp(6.2832, kStampTurn, lay),
+                        StrokeSquash(dlx, u, s) * m.strokeScale, StrokeSquash(dly, u, s) * m.strokeScale, h, e, c);
+        }
+        else
+            StrokeCell(q, h, e, c);
         stroke = max(h, 1.0 / 255.0);
         alpha = e * 0.9;
         center = StrokeUnsquash(c / m.strokeScale - ioff, u, s);
@@ -216,6 +241,7 @@ GBufferOut PSMesh(VSOut i, bool front : SV_IsFrontFace)
     ClipToCube(i.wp);
     GpuMaterial m = LoadMaterial(gDraw.materialId);
     const float3 tex = AlbedoTexture(m, i.uv, ddx(i.uv), ddy(i.uv));
+    const float3 dlx = ddx(i.lp), dly = ddy(i.lp);
     float3 base = BaseColor(m, i.lp, i.flow, i.ioff, i.col) * tex;
     if (m.flags & MATERIAL_THIN)
         base = PlantDetail(m, base, i.uv, i.ioff);
@@ -231,7 +257,7 @@ GBufferOut PSMesh(VSOut i, bool front : SV_IsFrontFace)
     N = normalize(N * (1.0 - m.normalUpBlend) + kUp * m.normalUpBlend);
     float stroke, alpha;
     float3 center;
-    MeshStroke(m, i.lp, front ? i.ln : -i.ln, i.flow, i.ioff, stroke, alpha, center);
+    MeshStroke(m, i.lp, front ? i.ln : -i.ln, i.flow, i.ioff, dlx, dly, stroke, alpha, center);
     if (stroke > 0)
         base = BaseColor(m, center, i.flow, i.ioff, i.col) * tex;
     return MakeGBuffer(base, N, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
@@ -244,6 +270,7 @@ GBufferOut PSMeshSolid(VSOut i, bool front : SV_IsFrontFace)
     ClipToCube(i.wp);
     GpuMaterial m = LoadMaterial(gDraw.materialId);
     const float3 tex = AlbedoTexture(m, i.uv, ddx(i.uv), ddy(i.uv));
+    const float3 dlx = ddx(i.lp), dly = ddy(i.lp);
     if (front)
     {
         float3 base = BaseColor(m, i.lp, i.flow, i.ioff, i.col) * tex;
@@ -251,7 +278,7 @@ GBufferOut PSMeshSolid(VSOut i, bool front : SV_IsFrontFace)
             return MakeGBuffer(base * m.emissive, i.nrm, gDraw.materialId, PIXEL_UNLIT, i.oid);
         float stroke, alpha;
         float3 center;
-        MeshStroke(m, i.lp, i.ln, i.flow, i.ioff, stroke, alpha, center);
+        MeshStroke(m, i.lp, i.ln, i.flow, i.ioff, dlx, dly, stroke, alpha, center);
         if (stroke > 0)
             base = BaseColor(m, center, i.flow, i.ioff, i.col) * tex;
         return MakeGBuffer(base, i.nrm, gDraw.materialId, PIXEL_LIT, i.oid, alpha, stroke);
