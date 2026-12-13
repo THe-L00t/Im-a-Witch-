@@ -24,6 +24,7 @@
 #include "RayTracing.h"
 #include "LightShafts.h"
 #include "Texture.h"
+#include "Wind.h"
 
 namespace witch
 {
@@ -118,6 +119,8 @@ namespace witch
         //   (화면 크기로 늘려 그린다). 여유가 생기면 다시 올린다. 단계 표는 Renderer.cpp kQuality.
         float    targetFrameMs = 1000.0f / 60.0f;   // 0 = 자동 조절 끔
         int      qualityLevel = -1;      // -1 = 자동. 0 이상 = 그 단계로 고정 (0 = 가장 좋음)
+        // 바람 (사용자 지시 2026-12-13: 식물이 바람에 흔들린다. 나무는 잎과 가지까지만). Wind.h
+        WindSettings wind;
         float    sunSoftDeg = 0.3f;      // 해의 겉보기 반지름(도): 클수록 드리운 그림자의 가장자리가 넓게 번진다.
                                          // 1.2°에서는 잎 그림자가 형체 없이 번졌다 → 모양이 읽히는 0.3°로
         float    bounceStrength = 0.35f; // 지면에서 되비친 빛의 세기
@@ -140,6 +143,8 @@ namespace witch
         uint32_t AddTexture(const TextureData& data);
         DirectX::XMFLOAT3 TextureAverage(uint32_t texture) const;   // 그 텍스처의 평균색 (선형) — 재질 bounceColor를 정할 때
         const gpu::GpuMaterial& Material(uint32_t id) const { return m_materials[id]; }
+        // 그 메시가 바람에 움직이는 방식 (풀·꽃 = 기울임, 나무의 가지 묶음 = 붙는 점에서 돌기). 정하지 않은 메시는 움직이지 않는다.
+        void SetMeshWind(uint32_t mesh, const MeshWind& wind);
 
         // 지형 지정. 큐브 크기로 지형 격자·단면 벽 크기가 정해진다.
         // waterLevel·groundColor는 높이맵과 같은 크기 (수면 높이, 지면 색 RGBA8 선형).
@@ -188,6 +193,8 @@ namespace witch
         };
 
         void BuildBatches(const SceneView& view);
+        // 이번 프레임의 인스턴스 행렬을 out(3행)에 쓴다: 바람에 움직이는 메시는 움직인 행렬, 그 밖은 그대로. 전단이 들었으면 true.
+        bool FrameRows(const Instance& in, DirectX::XMFLOAT4* out) const;
         void ComputeShadowMatrix(const SceneView& view, DirectX::XMFLOAT4X4& out, float& texelWorld) const;
         void DrawBatches(ID3D12GraphicsCommandList* cl, bool shadowPass);
         void DrawTerrain(ID3D12GraphicsCommandList* cl, bool shadowPass);
@@ -263,6 +270,10 @@ namespace witch
         std::vector<DrawBatch>       m_batches;
         // 큐브 밖 그림자 투사체: 그리지는 않지만 그림자는 드리우는 큰 물체 (큐브 둘레 12m, 크기 0.8m 이상)
         std::vector<const Instance*> m_casters, m_gatherTemp, m_rtInstances;
+        // 이번 프레임의 인스턴스 행렬 (인스턴스마다 3행). 화면과 레이 트레이싱 장면이 같은 것을 쓴다.
+        std::vector<DirectX::XMFLOAT4> m_visibleRows, m_casterRows, m_rtRows;
+        std::vector<MeshWind>        m_meshWind;   // 메시 번호별
+        WindField                    m_wind;
         std::vector<DrawBatch>       m_casterBatches;
         RenderStats                  m_stats;
     };

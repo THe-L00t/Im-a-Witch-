@@ -76,6 +76,9 @@ namespace witch
         const double fps = CommandLine::GetNumber(L"--target-fps", 60.0);
         s.targetFrameMs = fps > 0.0 ? float(1000.0 / fps) : 0.0f;
         s.qualityLevel = int(CommandLine::GetNumber(L"--quality", -1));
+        // 바람 (확인용): --wind 0 = 바람 없음, --wind-dir 도 = 불어 가는 방향
+        s.wind.strength = float(CommandLine::GetNumber(L"--wind", s.wind.strength));
+        s.wind.directionDeg = float(CommandLine::GetNumber(L"--wind-dir", s.wind.directionDeg));
     }
 
     void WitchGame::OnUpdate(float dt)

@@ -1,6 +1,7 @@
 #include "Application.h"
 #include "CommandLine.h"
 
+#include <algorithm>
 #include <cwchar>
 
 namespace witch
@@ -34,6 +35,10 @@ namespace witch
         const std::wstring capturePath = CommandLine::Get(L"--capture");
         const uint64_t captureFrame = uint64_t(CommandLine::GetNumber(L"--capture-frame", 30));
         const uint64_t maxFrames = uint64_t(CommandLine::GetNumber(L"--frames", 0));
+        // 움직임 확인용: --capture-count N = captureFrame부터 N장을 이어 찍는다 (파일 이름 끝에 _000, _001 …),
+        //               --fixed-dt 초 = 프레임 시간을 그 값으로 고정한다 (찍을 때마다 같은 움직임이 나온다).
+        const uint64_t captureCount = std::max<uint64_t>(1, uint64_t(CommandLine::GetNumber(L"--capture-count", 1)));
+        const double fixedDt = CommandLine::GetNumber(L"--fixed-dt", 0.0);
         if (CommandLine::Has(L"--no-vsync"))
             m_desc.vsync = false;
 #if defined(_DEBUG)
@@ -71,13 +76,25 @@ namespace witch
                     continue;
                 }
 
-                const float dt = m_timer.Tick();
+                float dt = m_timer.Tick();
+                if (fixedDt > 0.0)
+                    dt = float(fixedDt);
                 OnUpdate(dt);
 
                 ++m_frame;
-                const bool captureNow = !capturePath.empty() && m_frame == captureFrame;
+                const bool captureNow = !capturePath.empty() && m_frame >= captureFrame && m_frame < captureFrame + captureCount;
                 if (captureNow)
-                    m_device.RequestCapture(capturePath);
+                {
+                    std::wstring path = capturePath;
+                    if (captureCount > 1)   // 이어 찍기: 확장자 앞에 순번
+                    {
+                        wchar_t num[16];
+                        swprintf_s(num, L"_%03llu", static_cast<unsigned long long>(m_frame - captureFrame));
+                        const size_t dot = path.find_last_of(L'.');
+                        path.insert(dot == std::wstring::npos ? path.size() : dot, num);
+                    }
+                    m_device.RequestCapture(path);
+                }
 
                 ID3D12GraphicsCommandList* cl = m_device.BeginFrame();
                 OnRender(cl);
@@ -87,7 +104,8 @@ namespace witch
                 if (captureNow)
                 {
                     exitCode = m_device.LastCaptureSucceeded() ? 0 : 2;
-                    break;
+                    if (exitCode != 0 || m_frame + 1 >= captureFrame + captureCount)
+                        break;
                 }
                 if (maxFrames > 0 && m_frame >= maxFrames)
                     break;

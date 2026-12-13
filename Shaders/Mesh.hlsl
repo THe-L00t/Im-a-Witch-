@@ -60,7 +60,11 @@ VSOut Transform(uint vid, uint iid)
 
     float4 r0, r1, r2;
     LoadRows(gDraw.instanceByteOffset + iid * INSTANCE_STRIDE, r0, r1, r2);
-    float3 n = normalize(Apply(r0, r1, r2, float4(nrm, 0)));
+    float3 n;
+    if (gDraw.flags & DRAW_SWAY)   // 전단이 든 행렬: 법선 = 여인수 행렬 × 법선 (역전치와 방향이 같다)
+        n = normalize(float3(dot(cross(r1.xyz, r2.xyz), nrm), dot(cross(r2.xyz, r0.xyz), nrm), dot(cross(r0.xyz, r1.xyz), nrm)));
+    else
+        n = normalize(Apply(r0, r1, r2, float4(nrm, 0)));
 
     VSOut o;
     o.wp = Apply(r0, r1, r2, float4(pos, 1));

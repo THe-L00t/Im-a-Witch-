@@ -12,6 +12,7 @@
 //   --anim idle|walk|gather|talk --anim-time 0.9 (그 자세로 멈춤)
 //   --walk-to 3.3,1.4 (주인공이 그 자리까지 걸어가서 선다)
 //   --beams 0.8 (빛 기둥 세기 고정. 없으면 숲 연출대로)
+//   --freeze-time 3.5 (바람·물의 시간을 그 초에 멈춘다)   --wind 1 --wind-dir 30 (바람 세기·방향, WitchGame)
 #pragma once
 
 #include "Scene.h"
@@ -55,7 +56,8 @@ namespace witch
         GameClock     m_clock;
         float         m_timeSpeed = 1.0f;      // 시간 흐름 배율 (T로 ×60, --time-speed)
         DayPhase      m_phase = DayPhase::Day; // 지난 프레임의 단계 (바뀌는 순간을 알려고)
-        double        m_time = 0.0;            // 이 씬에서 흐른 시간 (초). 바람·붓결 같은 움직임의 기준
+        double        m_time = 0.0;            // 이 씬에서 흐른 시간 (초). 바람·물 같은 움직임의 기준
+        double        m_freezeTime = -1.0;     // 0 이상이면 m_time을 그 값에 멈춘다 (--freeze-time)
         bool          m_lockCube = false;
         float         m_forestMood = 0.0f;     // 0 = 트인 곳, 1 = 숲 안 (조명 연출·빛 기둥)
         float         m_beamOverride = -1.0f;

@@ -440,15 +440,20 @@ namespace witch::StandIn
 
     namespace
     {
-        struct Seg { XMFLOAT3 a, b; float r0, r1; };
+        struct Seg { XMFLOAT3 a, b; float r0, r1; int part; };
+        struct PartInfo { XMFLOAT3 pivot; int parent; };   // 0번 = 줄기
 
-        std::vector<Seg> OakSkeleton(const OakParams& p)
+        // 뼈대: 줄기 + 굵은 가지 5개. 가지마다 묶음을 나눈다 (parts):
+        //   밑동 쪽 마디 = 줄기에 붙는 묶음 / 그 끝에서 갈라진 곁가지 = 딸린 묶음 / 끝 쪽 두 마디(+ 거기서 난 곁가지) = 딸린 묶음.
+        std::vector<Seg> OakSkeleton(const OakParams& p, std::vector<PartInfo>& parts)
         {
             Rng r(p.seed);
             std::vector<Seg> segs;
+            parts.clear();
+            parts.push_back({ { 0, 0, 0 }, -1 });
             const XMVECTOR trunkTop = V3(r.Range(-0.08f, 0.08f), p.trunkHeight, r.Range(-0.08f, 0.08f));
-            segs.push_back({ { 0, -0.35f, 0 }, { 0, 0.35f, 0 }, 0.34f, 0.25f });       // 밑동 플레어
-            segs.push_back({ { 0, 0.35f, 0 }, F3(trunkTop), 0.25f, 0.21f });
+            segs.push_back({ { 0, -0.35f, 0 }, { 0, 0.35f, 0 }, 0.34f, 0.25f, 0 });       // 밑동 플레어
+            segs.push_back({ { 0, 0.35f, 0 }, F3(trunkTop), 0.25f, 0.21f, 0 });
             // 굵은 가지 5개 (앙각 20/30/40/50/62°), 지그재그로 꺾이고 곁가지 1~2개
             const float elev[5] = { 20, 30, 40, 50, 62 };
             const float yaw0 = r.Range(0, XM_2PI);
@@ -460,6 +465,9 @@ namespace witch::StandIn
                 const float total = (p.crownRadius * 0.75f) / std::max(0.35f, std::cos(el)) * r.Range(0.85f, 1.05f);
                 const float limit = p.height - 0.7f;
                 float rad = 0.13f * (p.crownRadius / 3.0f + 0.3f);
+                const int root = int(parts.size());
+                parts.push_back({ F3(pos), -1 });
+                int tip = root;   // 끝 쪽 두 마디의 묶음 (둘째 마디에서 만든다)
                 for (int k = 0; k < 3; ++k)
                 {
                     const float len = total / 3;
@@ -467,7 +475,12 @@ namespace witch::StandIn
                     XMVECTOR next = pos + d * len;
                     if (XMVectorGetY(next) > limit) next = XMVectorSetY(next, limit);
                     const float rn = rad * 0.68f;
-                    segs.push_back({ F3(pos), F3(next), rad, rn });
+                    if (k == 1)
+                    {
+                        tip = int(parts.size());
+                        parts.push_back({ F3(pos), root });
+                    }
+                    segs.push_back({ F3(pos), F3(next), rad, rn, k == 0 ? root : tip });
                     if (k < 2 && r.Unit() < 0.8f)   // 곁가지
                     {
                         const float sy = yaw + (r.Unit() < 0.5f ? -1 : 1) * r.Range(0.6f, 1.1f);
@@ -475,7 +488,13 @@ namespace witch::StandIn
                         XMVECTOR sd = V3(std::cos(se) * std::cos(sy), std::sin(se), std::cos(se) * std::sin(sy));
                         XMVECTOR send = next + sd * (len * r.Range(0.9f, 1.4f));
                         if (XMVectorGetY(send) > limit) send = XMVectorSetY(send, limit);
-                        segs.push_back({ F3(next), F3(send), rn * 0.6f, rn * 0.25f });
+                        int side = tip;             // 둘째 마디 끝의 곁가지는 끝 쪽 묶음에 든다
+                        if (k == 0)
+                        {
+                            side = int(parts.size());
+                            parts.push_back({ F3(next), root });
+                        }
+                        segs.push_back({ F3(next), F3(send), rn * 0.6f, rn * 0.25f, side });
                     }
                     pos = next;
                     rad = rn;
@@ -495,26 +514,48 @@ namespace witch::StandIn
         }
     }
 
-    MeshData OakWood(const OakParams& p)
+    std::vector<OakPart> OakParts(const OakParams& p)
     {
-        MeshData wood;
-        for (const Seg& s : OakSkeleton(p))
-            wood.Append(Shapes::Limb(s.a, s.b, s.r0, s.r1, 10, Col({ 1, 1, 1 })));
-        Rng r(p.seed + 99);   // 표면 뿌리 6개
-        for (int i = 0; i < 6; ++i)
+        std::vector<PartInfo> info;
+        const std::vector<Seg> segs = OakSkeleton(p, info);
+        std::vector<OakPart> parts(info.size());
+        for (size_t j = 0; j < info.size(); ++j)
         {
-            const float a = XM_2PI * i / 6 + r.Range(-0.3f, 0.3f);
-            wood.Append(Shapes::Limb({ std::cos(a) * 0.15f, 0.15f, std::sin(a) * 0.15f },
-                                     { std::cos(a) * 0.75f, -0.08f, std::sin(a) * 0.75f }, 0.09f, 0.02f, 6, Col({ 1, 1, 1 })));
+            parts[j].pivot = info[j].pivot;
+            parts[j].parent = info[j].parent;
         }
-        return wood;
-    }
 
-    MeshData OakLeaves(const OakParams& p)
-    {
-        const std::vector<Seg> segs = OakSkeleton(p);
+        // ── 줄기·가지
+        for (const Seg& s : segs)
+            parts[s.part].wood.Append(Shapes::Limb(s.a, s.b, s.r0, s.r1, 10, Col({ 1, 1, 1 })));
+        {
+            Rng r(p.seed + 99);   // 표면 뿌리 6개
+            for (int i = 0; i < 6; ++i)
+            {
+                const float a = XM_2PI * i / 6 + r.Range(-0.3f, 0.3f);
+                parts[0].wood.Append(Shapes::Limb({ std::cos(a) * 0.15f, 0.15f, std::sin(a) * 0.15f },
+                                                  { std::cos(a) * 0.75f, -0.08f, std::sin(a) * 0.75f }, 0.09f, 0.02f, 6, Col({ 1, 1, 1 })));
+            }
+        }
+        // 묶음 가운데: 붙는 점에서 가장 먼 가지 끝까지의 60%. 밑동 쪽 묶음은 딸린 묶음의 끝까지 본다 (가지 전체가 함께 돈다).
+        for (size_t j = 1; j < parts.size(); ++j)
+        {
+            const XMVECTOR pivot = XMLoadFloat3(&parts[j].pivot);
+            XMVECTOR farEnd = pivot;
+            float best = 0.0f;
+            for (const Seg& s : segs)
+            {
+                if (s.part != int(j) && info[s.part].parent != int(j)) continue;
+                const XMVECTOR e = XMLoadFloat3(&s.b);
+                const float d = XMVectorGetX(XMVector3LengthSq(e - pivot));
+                if (d > best) { best = d; farEnd = e; }
+            }
+            XMStoreFloat3(&parts[j].reach, (farEnd - pivot) * 0.6f);
+        }
+
+        // ── 잔가지와 잎
         Rng r(p.seed * 31u + 7u);
-        MeshBuilder b;
+        std::vector<MeshBuilder> builders(parts.size());
         const XMVECTOR crownCenter = V3(0, p.trunkHeight + (p.height - p.trunkHeight) * 0.55f, 0);
         const float crownHalfH = (p.height - p.trunkHeight) * 0.5f + 0.4f;
         const XMFLOAT3 leafBase = Lin(0x5B7633), leafShade = Lin(0x3E5A2E), leafSun = Lin(0xFFF6C0);
@@ -527,7 +568,7 @@ namespace witch::StandIn
             const float e = (f.x * f.x + f.z * f.z) / (p.crownRadius * p.crownRadius) + (f.y * f.y) / (crownHalfH * crownHalfH);
             return e <= 1.1f && e >= shellMin * shellMin && f.y > -crownHalfH * 0.85f;
         };
-        struct Shoot { XMVECTOR at, from; float shell; };
+        struct Shoot { XMVECTOR at, from; float shell; int part; };
         std::vector<Shoot> shootList;
         for (size_t i = 2; i < segs.size(); ++i)
         {
@@ -546,12 +587,13 @@ namespace witch::StandIn
                     if (!insideCrown(q, 0.3f) || XMVectorGetY(q) < p.trunkHeight + 0.2f || InAvoid(p, q)) continue;
                     const XMFLOAT3 f = F3(q - crownCenter);
                     const float shell = std::sqrt((f.x * f.x + f.z * f.z) / (p.crownRadius * p.crownRadius) + (f.y * f.y) / (crownHalfH * crownHalfH));
-                    shootList.push_back({ q, base, shell });
+                    shootList.push_back({ q, base, shell, segs[i].part });   // 잔가지는 제가 난 가지의 묶음에 든다
                 }
             }
         }
         for (const Shoot& sh : shootList)
         {
+            MeshBuilder& b = builders[sh.part];
             const XMVECTOR shoot = sh.at, best = sh.from;
             const float shell = sh.shell;
             const XMVECTOR mid = (best + shoot) * 0.5f + V3(0, 0.05f, 0);
@@ -594,7 +636,9 @@ namespace witch::StandIn
                 AddRibbon(b, pts, nrm, w, cols, 0.15f);
             }
         }
-        return WithTile(b.Take(), LeafTile::Oak);
+        for (size_t j = 0; j < parts.size(); ++j)
+            parts[j].leaves = WithTile(builders[j].Take(), LeafTile::Oak);
+        return parts;
     }
 
     // ────────────────────────────────────────────────────────────── 소품 (애니풍)

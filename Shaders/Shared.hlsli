@@ -36,6 +36,7 @@ namespace witch::gpu
 
 // 그리기 플래그 (DrawConstants.flags, 재질 플래그와 함께 씀)
 #define DRAW_SKINNED      0x100 // 뼈대 변형 (bonesByteOffset에 3x4 행렬들)
+#define DRAW_SWAY         0x200 // 바람에 기울인 풀·꽃: 인스턴스 행렬에 전단이 들어 있다 → 법선은 역전치로 옮긴다
 
 // 그림자 맵 크기
 #define SHADOW_MAP_SIZE 4096

@@ -33,8 +33,17 @@ namespace witch::StandIn
         // 이 상자(나무 기준 좌표) 안에는 잔가지·잎을 두지 않는다 (집 피하기). min.x > max.x 이면 없음.
         DirectX::XMFLOAT3 avoidMin{ 1, 1, 1 }, avoidMax{ 0, 0, 0 };
     };
-    MeshData OakWood(const OakParams& p);           // 줄기·가지 (닫힌 고체)
-    MeshData OakLeaves(const OakParams& p);         // 잎 한 장씩, 정점색 = 빛 받는 정도, 법선 = 잎덩이 방향 85%
+    // 참나무를 줄기와 가지 묶음으로 나눈 것. 바람에 줄기는 서 있고, 가지 묶음이 붙는 점에서 조금씩 돈다 (Engine/Render/Wind.h).
+    // 굵은 가지 하나가 묶음 셋까지 된다: 밑동 쪽 마디 / 그 끝에서 갈라진 곁가지 / 끝 쪽 두 마디. 뒤의 둘은 밑동 쪽 묶음에 붙어 따라 움직인다.
+    struct OakPart
+    {
+        MeshData wood;                         // 줄기·가지 (닫힌 고체). 0번 조각 = 줄기와 뿌리
+        MeshData leaves;                       // 그 가지에 달린 잔가지와 잎 (잎 한 장씩, 정점색 = 빛 받는 정도, 법선 = 잎덩이 방향 85%). 줄기에는 없다
+        DirectX::XMFLOAT3 pivot{ 0, 0, 0 };    // 붙는 점 (나무 좌표)
+        DirectX::XMFLOAT3 reach{ 0, 0, 0 };    // 붙는 점에서 묶음 가운데까지
+        int parent = -1;                       // 붙어 있는 밑동 쪽 묶음의 번호. -1 = 줄기에 바로 붙는다 (0번 조각도 -1)
+    };
+    std::vector<OakPart> OakParts(const OakParams& p);
 
     // 소품 (애니풍)
     MeshData SteppingStone(uint32_t seed);

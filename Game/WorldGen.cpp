@@ -378,6 +378,27 @@ namespace witch
         }
         const uint32_t stalk = r.AddMesh(StandIn::MushroomStalk()), cap = r.AddMesh(StandIn::MushroomCap());
 
+        // ── 바람: 풀·꽃은 뿌리를 고정하고 기울인다 (값 = 휘는 정도). 낙엽·버섯·돌은 움직이지 않는다.
+        auto sway = [&](uint32_t mesh, float flex)
+        {
+            MeshWind wind;
+            wind.kind = MeshWind::Shear;
+            wind.flex = flex;
+            r.SetMeshWind(mesh, wind);
+        };
+        for (int k = 0; k < 3; ++k)
+            for (int c = 0; c < 3; ++c)
+                for (int v = 0; v < 2; ++v)
+                    sway(grass[k][c][v], 1.0f);
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            sway(daisy[i], 0.8f);
+            sway(buttercup[i], 0.8f);
+            sway(harebell[i], 0.9f);
+            sway(clover[i], 0.5f);   // 키가 작다
+        }
+        for (uint32_t i = 0; i < 2; ++i) sway(rush[i], 0.9f);
+
         InstanceGrid& grid = w.grid;
         grid.Create({ -kWorldHalf, -kWorldHalf }, { 2 * kWorldHalf, 2 * kWorldHalf }, 8.0f);
         auto placeM = [&](uint32_t mesh, uint32_t mat, FXMMATRIX world) { grid.Add(Instance::Make(world, mesh, mat, r.Mesh(mesh))); };
@@ -392,12 +413,53 @@ namespace witch
             placeM(id, mat, XMMatrixTranslation(0, lift, 0));
         };
 
-        // ── 참나무
-        auto oak = [&](const StandIn::OakParams& p, float x, float z, float yaw, float scale)
+        // ── 참나무: 줄기 + 가지 묶음들 (묶음마다 메시 둘 — 가지, 잎). 바람에 줄기는 서 있고 가지 묶음이 붙는 점에서 돈다.
+        struct OakMesh { uint32_t wood = ~0u, leaves = ~0u; };
+        auto addOak = [&](const StandIn::OakParams& p)
         {
-            const uint32_t wood = r.AddMesh(StandIn::OakWood(p)), leaves = r.AddMesh(StandIn::OakLeaves(p));
-            place(wood, matBark, x, z, yaw, scale, -0.05f);
-            place(leaves, matLeaf, x, z, yaw, scale, -0.05f);
+            const std::vector<StandIn::OakPart> parts = StandIn::OakParts(p);
+            std::vector<OakMesh> out(parts.size());
+            auto seedOf = [](int part) { const float s = float(part) * 0.618034f; return s - std::floor(s); };
+            // 밑동 쪽 묶음: 굵어서 덜 휘고 느리다 / 딸린 묶음(곁가지·끝 쪽 마디): 가늘어서 더 휘고 빠르다
+            auto swayOf = [&](int part)
+            {
+                const bool child = parts[part].parent >= 0;
+                return BranchSway{ parts[part].pivot, parts[part].reach, child ? 1.7f : 1.0f, child ? 0.75f : 0.42f, seedOf(part) };
+            };
+            for (size_t j = 0; j < parts.size(); ++j)
+            {
+                MeshWind wind;
+                if (j > 0)   // 0번 = 줄기: 움직이지 않는다
+                {
+                    wind.kind = MeshWind::Branch;
+                    wind.branch = swayOf(int(j));
+                    if (parts[j].parent >= 0)
+                    {
+                        wind.hasParent = true;
+                        wind.parent = swayOf(parts[j].parent);
+                    }
+                }
+                if (!parts[j].wood.indices.empty()) { out[j].wood = r.AddMesh(parts[j].wood); r.SetMeshWind(out[j].wood, wind); }
+                if (!parts[j].leaves.indices.empty()) { out[j].leaves = r.AddMesh(parts[j].leaves); r.SetMeshWind(out[j].leaves, wind); }
+            }
+            return out;
+        };
+        auto placeOak = [&](const std::vector<OakMesh>& oakMeshes, float x, float z, float yaw, float scale)
+        {
+            const XMMATRIX world = XMMatrixScaling(scale, scale, scale) * XMMatrixRotationY(yaw) * XMMatrixTranslation(x, hf.SampleHeight(x, z) - 0.05f, z);
+            auto put = [&](uint32_t mesh, uint32_t mat)
+            {
+                if (mesh == ~0u) return;
+                Instance in = Instance::Make(world, mesh, mat, r.Mesh(mesh));
+                // 바람에 움직일 여유를 두고, 작은 조각도 '큰 것'으로 친다 (큐브 밖에서도 나무 전체가 그림자를 드리우게)
+                in.boundsRadius = std::max(in.boundsRadius + 0.25f, InstanceGrid::kLargeRadius);
+                grid.Add(in);
+            };
+            for (const OakMesh& m : oakMeshes)
+            {
+                put(m.wood, matBark);
+                put(m.leaves, matLeaf);
+            }
         };
         for (int i = 0; i < 2; ++i)
         {
@@ -410,23 +472,21 @@ namespace witch
                 p.avoidMin = { X0 - 0.5f - o.x, -10.0f, Y0 - 0.5f - o.z };
                 p.avoidMax = { X1 + 0.5f - o.x, 4.2f - by, 100.0f };
             }
-            oak(p, o.x, o.z, 0.0f, 1.0f);
+            placeOak(addOak(p), o.x, o.z, 0.0f, 1.0f);
         }
         {
-            uint32_t farWood[4], farLeaves[4];
+            std::vector<OakMesh> farOak[4];
             for (int k = 0; k < 4; ++k)
             {
                 StandIn::OakParams p;
                 p.height = 5.6f; p.crownRadius = 2.6f; p.trunkHeight = 1.45f; p.seed = 11 + k;
                 if (k >= 2) { p.crownRadius = 3.0f; p.height = 6.2f; p.leafDensity = 3.0f; }   // 시험 숲: 수관이 닫히게
-                farWood[k] = r.AddMesh(StandIn::OakWood(p));
-                farLeaves[k] = r.AddMesh(StandIn::OakLeaves(p));
+                farOak[k] = addOak(p);
             }
             for (const XMFLOAT4& t : farTrees)
             {
                 const float yaw = rng.Range(0, XM_2PI);
-                place(farWood[int(t.w)], matBark, t.x, t.y, yaw, t.z, -0.05f);
-                place(farLeaves[int(t.w)], matLeaf, t.x, t.y, yaw, t.z, -0.05f);
+                placeOak(farOak[int(t.w)], t.x, t.y, yaw, t.z);
             }
         }
 

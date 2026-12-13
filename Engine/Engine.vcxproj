@@ -79,6 +79,7 @@
     <ClInclude Include="Render\RayTracing.h" />
     <ClInclude Include="Render\LightShafts.h" />
     <ClInclude Include="Render\Texture.h" />
+    <ClInclude Include="Render\Wind.h" />
     <ClInclude Include="..\Shaders\Shared.hlsli" />
   </ItemGroup>
   <ItemGroup>
@@ -98,6 +99,7 @@
     <ClCompile Include="Render\RayTracing.cpp" />
     <ClCompile Include="Render\LightShafts.cpp" />
     <ClCompile Include="Render\Texture.cpp" />
+    <ClCompile Include="Render\Wind.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

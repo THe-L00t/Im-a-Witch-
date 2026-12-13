@@ -447,6 +447,25 @@ namespace witch
         return id;
     }
 
+    void Renderer::SetMeshWind(uint32_t mesh, const MeshWind& wind)
+    {
+        if (m_meshWind.size() <= mesh)
+            m_meshWind.resize(size_t(mesh) + 1);
+        m_meshWind[mesh] = wind;
+    }
+
+    bool Renderer::FrameRows(const Instance& in, XMFLOAT4* out) const
+    {
+        if (m_wind.Active() && in.mesh < m_meshWind.size())
+        {
+            const MeshWind& w = m_meshWind[in.mesh];
+            if (w.kind == MeshWind::Shear) { m_wind.ShearRows(in.rows, w.flex, out); return true; }
+            if (w.kind == MeshWind::Branch) { m_wind.BranchRows(in.rows, w, out); return false; }
+        }
+        memcpy(out, in.rows, INSTANCE_STRIDE);
+        return false;
+    }
+
     uint32_t Renderer::AddTexture(const TextureData& data)
     {
         if (data.width == 0 || data.height == 0 || data.rgba.size() != size_t(data.width) * data.height * 4)
@@ -547,6 +566,7 @@ namespace witch
     {
         m_visible.clear();
         m_batches.clear();
+        m_wind.Update(settings.wind, view.time);
 
         XMFLOAT3 mn = view.cube->Min();
         XMFLOAT3 mx = view.cube->Max();
@@ -579,10 +599,12 @@ namespace witch
             {
                 std::sort(m_casters.begin(), m_casters.end(), [](const Instance* a, const Instance* b) { return a->mesh != b->mesh ? a->mesh < b->mesh : a->material < b->material; });
                 auto t = m_device->AllocateTransient(UINT64(m_casters.size()) * INSTANCE_STRIDE, 16);
+                m_casterRows.resize(m_casters.size() * 3);
                 for (size_t i = 0; i < m_casters.size(); ++i)
                 {
                     const Instance* in = m_casters[i];
-                    memcpy(t.cpu + i * INSTANCE_STRIDE, in->rows, INSTANCE_STRIDE);
+                    FrameRows(*in, &m_casterRows[i * 3]);   // 큐브 밖 나무도 같은 바람에 움직인다 (그림자가 큐브 안으로 든다)
+                    memcpy(t.cpu + i * INSTANCE_STRIDE, &m_casterRows[i * 3], INSTANCE_STRIDE);
                     if (m_casterBatches.empty() || m_casterBatches.back().mesh != in->mesh || m_casterBatches.back().material != in->material)
                     {
                         DrawBatch b{};
@@ -636,18 +658,20 @@ namespace witch
         for (size_t i = 0; i < m_visible.size(); ++i)
             m_visible[i] = m_sortKeys[i].second;
 
+        // 이번 프레임의 행렬: 바람에 움직이는 식물은 여기서 움직인 행렬을 받는다. CPU 쪽 사본(m_visibleRows)은 레이 트레이싱 장면이 다시 쓴다
+        // (업로드 영역은 읽기가 느린 메모리라 거기서 되읽지 않는다).
         auto t = m_device->AllocateTransient(UINT64(m_visible.size()) * INSTANCE_STRIDE, 16);
-        uint8_t* dst = t.cpu;
+        m_visibleRows.resize(m_visible.size() * 3);
         for (size_t i = 0; i < m_visible.size(); ++i)
         {
             const Instance* in = m_visible[i];
-            memcpy(dst + i * INSTANCE_STRIDE, in->rows, INSTANCE_STRIDE);
+            const bool sheared = FrameRows(*in, &m_visibleRows[i * 3]);
             if (m_batches.empty() || (m_batches.back().flags & DRAW_SKINNED) || m_batches.back().mesh != in->mesh || m_batches.back().material != in->material)
             {
                 DrawBatch b{};
                 b.mesh = in->mesh;
                 b.material = in->material;
-                b.flags = m_materials[in->material].flags;
+                b.flags = m_materials[in->material].flags | (sheared ? DRAW_SWAY : 0u);
                 b.instanceByteOffset = static_cast<uint32_t>(t.offset + i * INSTANCE_STRIDE);
                 b.instanceCount = 0;
                 b.bonesByteOffset = 0;
@@ -655,6 +679,7 @@ namespace witch
             }
             ++m_batches.back().instanceCount;
         }
+        memcpy(t.cpu, m_visibleRows.data(), m_visible.size() * INSTANCE_STRIDE);
     }
 
     void Renderer::ComputeShadowMatrix(const SceneView& view, XMFLOAT4X4& out, float& texelWorld) const
@@ -917,7 +942,9 @@ namespace witch
             }
             m_rtInstances = m_visible;
             m_rtInstances.insert(m_rtInstances.end(), m_casters.begin(), m_casters.end());
-            m_rtScene.Build(cl4.Get(), m_meshes, m_rtInstances, f.view->skinned, ti, m_materials);
+            m_rtRows.assign(m_visibleRows.begin(), m_visibleRows.begin() + m_visible.size() * 3);
+            m_rtRows.insert(m_rtRows.end(), m_casterRows.begin(), m_casterRows.begin() + m_casters.size() * 3);
+            m_rtScene.Build(cl4.Get(), m_meshes, m_rtInstances, m_rtRows.data(), f.view->skinned, ti, m_materials);
         }
         // 그림자 맵: 대체 경로의 그림자 + 빛 기둥 자리 찾기(가끔)
         if (!f.rayTraced || f.detectBeams)
