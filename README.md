@@ -26,7 +26,7 @@
 |---|---|
 | `Engine/Core` | 창, 입력, 타이머, 메인 루프(`Application`), 명령줄, 로그 |
 | `Engine/RHI` | D3D12 장치 계층(`Device`): 바인드리스 서술자 힙, 프레임 업로드 영역, 비차단 업로드, 지연 해제, 화면 캡처 |
-| `Engine/Render` | 지연 렌더러(`Renderer`), 메시 풀, 텍스처, 인스턴스 격자, 레이 트레이싱 장면, 지형, 디오라마 큐브·카메라, 숲의 빛 기둥 |
+| `Engine/Render` | 지연 렌더러(`Renderer`), 메시 풀, 텍스처, 인스턴스 격자, 레이 트레이싱 장면, 지형(물·용암), 바람, 디오라마 큐브·카메라, 숲의 빛 기둥 |
 | `Engine/Anim` | 뼈대 애니메이션 (뼈대, 클립, 교차 페이드) |
 | `Game` | 실행 파일. 앱 껍데기(`WitchGame`), 씬(`Scenes/`), 게임 시계(밤낮), 시험 세계와 대용 모델 |
 | `Shaders` | HLSL. `Shared.hlsli`는 C++과 함께 쓰는 GPU 데이터 형식 |
@@ -64,6 +64,10 @@
 | `--pitch`, `--distance`, `--fov`, `--yaw-step`, `--yaw-deg`, `--look x,z`, `--target-height`, `--lock-cube x,z` | 카메라와 큐브 |
 | `--no-rt`, `--ao-rays <N>`, `--quality <N>`, `--target-fps <N>` | 레이 트레이싱 끔, AO 레이 수, 품질 단계 고정, 목표 프레임 (0 = 자동 조절 끔) |
 | `--style painterly`, `--stroke`, `--edge-light`, `--hand-line`, `--sky-paint`, `--stars`, `--no-crease` | 아케인풍 칠의 항목별 세기 (0 = 끔) |
+| `--wind <세기>`, `--wind-dir <도>` | 바람 세기 (0 = 없음, 1 = 기본), 불어 가는 방향 |
+| `--freeze-time <초>`, `--fixed-dt <초>`, `--capture-count <N>` | 바람·물의 시간을 멈춤 / 프레임 시간을 고정 / `--capture-frame`부터 N장을 이어 찍기 (움직임 확인) |
 | `--debug-view <N>` | 확인용 화면 (6 명암 단계, 7 환경광, 8 주변 색, 9 붓결, 10 선 마스크, 11 선 끔, 13 잎을 비쳐 드는 빛) |
+
+시험용 용암 자리를 보려면: `--pos 29,-23.5 --lock-cube 31.5,-20.5`. 시험 숲: `--pos -30,22`.
 
 실행 로그는 실행 파일 옆 `witch_log.txt`에 남는다.
