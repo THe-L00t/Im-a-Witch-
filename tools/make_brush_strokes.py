@@ -1,7 +1,9 @@
-# make_brush_strokes.py — 실제 그림에서 붓 자국을 잘라 붓 자국 텍스처 후보를 만든다.
-#   python tools/make_brush_strokes.py <받아 둔 그림 폴더>
-#   →  Assets/Textures/BrushStrokes/stroke_01.png ... (512x256 흑백) + README.md + _overview.png
+# make_brush_strokes.py — 실제 붓 자국으로 붓 자국 텍스처 후보를 만든다.  →  Assets/Textures/BrushStrokes/
+#   python tools/make_brush_strokes.py paint <받아 둔 그림 폴더>      그림에서 잘라 낸다    → stroke_NN.png
+#   python tools/make_brush_strokes.py pack  <grunge_brushes.zip>     붓 자국 묶음을 바꾼다 → grunge_NNN.png, splatters/grunge_NNN.png
+# 둘 다 512x256 흑백 (흰색 = 물감, 붓 자국은 가로로 누움)이고, 목록(list_*.md)과 묶음 그림(_overview_*.png)을 같이 쓴다.
 #
+# ── paint ──
 # 재료: 위키미디어 공용에 화가 Fons Heijnsbroek가 CC0로 올린 구아슈·수채 그림 7장 (SOURCES). 흰 종이 위에 굵은 붓 자국이 하나씩 보인다.
 #       그림은 저장소에 넣지 않는다. 각 그림의 1920픽셀 판을 SOURCES의 주소에서 받아 <키>.png (또는 .jpg)로 한 폴더에 둔다.
 #       위키미디어는 요청이 잦으면 막는다 — 한 장에 8초쯤 간격을 두고 받는다.
@@ -170,62 +172,113 @@ def page_url(fname):
     return COMMONS + quote(fname.replace(" ", "_"), safe="(),.-_")
 
 
-def overview(out_dir, names):
-    cols, cw, ch, lab = 4, 384, 192, 22
-    rows = (len(names) + cols - 1) // cols
+def overview(paths, out_path, cols=4):
+    cw, ch, lab = 384, 192, 22
+    rows = (len(paths) + cols - 1) // cols
     sheet = Image.new("RGB", (cols * (cw + 8) + 8, rows * (ch + lab + 8) + 8), (58, 58, 62))
     dr = ImageDraw.Draw(sheet)
-    for i, name in enumerate(names):
+    for i, path in enumerate(paths):
         x, y = 8 + (i % cols) * (cw + 8), 8 + (i // cols) * (ch + lab + 8)
-        im = Image.open(os.path.join(out_dir, name)).resize((cw, ch), Image.LANCZOS)
+        im = Image.open(path).resize((cw, ch), Image.LANCZOS)
         sheet.paste(Image.merge("RGB", (im, im, im)), (x, y + lab))
-        dr.text((x + 2, y + 4), name, fill=(255, 226, 120))
-    sheet.save(os.path.join(out_dir, "_overview.png"), optimize=True)
+        dr.text((x + 2, y + 4), os.path.basename(path), fill=(255, 226, 120))
+    sheet.save(out_path, optimize=True)
 
 
-def main():
-    if len(sys.argv) < 2:
-        sys.exit(__doc__ or "python tools/make_brush_strokes.py <받아 둔 그림 폴더>")
-    src_dir = sys.argv[1]
-    out_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Assets", "Textures", "BrushStrokes"))
-    os.makedirs(out_dir, exist_ok=True)
-    cache, names, lines = {}, [], []
+def save_tile(cov, path):
+    # 붓 자국을 타일 가운데에 맞춰 넣는다. 돌려주는 값 = 곱한 배율
+    h, w = cov.shape
+    s = min(FIT_W / w, FIT_H / h)
+    tile = Image.fromarray((np.clip(cov, 0, 1) * 255 + 0.5).astype(np.uint8), "L").resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
+    canvas = Image.new("L", (TW, TH), 0)
+    canvas.paste(tile, ((TW - tile.width) // 2, (TH - tile.height) // 2))
+    canvas.save(path, optimize=True)
+    return s
+
+
+def paint(src_dir):
+    cache, paths, lines = {}, [], []
     for i, stroke in enumerate(STROKES, 1):
         key = stroke[0]
         if key not in cache:
             cache = {key: load(src_dir, key)}
         cov = cut(*cache[key], stroke, np.random.default_rng(1000 + i))
-        h, w = cov.shape
-        s = min(FIT_W / w, FIT_H / h)
-        tile = Image.fromarray((cov * 255 + 0.5).astype(np.uint8), "L").resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
-        canvas = Image.new("L", (TW, TH), 0)
-        canvas.paste(tile, ((TW - tile.width) // 2, (TH - tile.height) // 2))
         name = "stroke_%02d.png" % i
-        canvas.save(os.path.join(out_dir, name), optimize=True)
-        names.append(name)
-        ends = {(False, False): "양쪽 다 그림 그대로", (True, False): "한쪽 끝을 다듬음", (False, True): "한쪽 끝을 다듬음", (True, True): "양쪽 끝을 다듬음"}[(stroke[7], stroke[8])]
-        lines.append("| `%s` | %s | %s | %d × %d | %.2f | %s |" % (name, SOURCES[key][0], stroke[1], w, h, s, ends))
-        print(name, stroke[1], w, "x", h)
-    overview(out_dir, names)
-    readme = README.format(count=len(names), table="\n".join(lines),
-                           sources="\n".join("- **%s** — %s" % (title, page_url(fname)) for title, fname in SOURCES.values()),
-                           artist=ARTIST, license=LICENSE)
-    open(os.path.join(out_dir, "README.md"), "w", encoding="utf-8", newline="\n").write(readme)
-    print("saved", out_dir, len(names))
+        s = save_tile(cov, os.path.join(OUT, name))
+        paths.append(os.path.join(OUT, name))
+        ends = {0: "양쪽 다 그림 그대로", 1: "한쪽 끝을 다듬음", 2: "양쪽 끝을 다듬음"}[int(stroke[7]) + int(stroke[8])]
+        lines.append("| `%s` | %s | %s | %d × %d | %.2f | %s |" % (name, SOURCES[key][0], stroke[1], cov.shape[1], cov.shape[0], s, ends))
+        print(name, stroke[1], cov.shape[1], "x", cov.shape[0])
+    overview(paths, os.path.join(OUT, "_overview_stroke.png"))
+    text = LIST_PAINT.format(count=len(paths), table="\n".join(lines), artist=ARTIST, license=LICENSE,
+                             sources="\n".join("- **%s** — %s" % (title, page_url(fname)) for title, fname in SOURCES.values()))
+    open(os.path.join(OUT, "list_stroke.md"), "w", encoding="utf-8", newline="\n").write(text)
 
 
-README = """# 붓 자국 텍스처 후보
+# ── pack ──
+# 재료: OpenGameArt "100 grunge brushstrokes and splatters set" (grunge_brushes.zip). 수채 붓 자국·얼룩을 스캔해 투명 배경 PNG로 만든 것 103장.
+#       판이 둘 들어 있다: normal_opacity(원래), increased_opacity(불투명도를 올려 안이 하얗게 날아간 것). 물감의 짙고 옅음이 남은 원래 판을 쓴다.
+# 방법: 알파 = 물감이 덮은 정도. 가장 짙은 곳이 흰색이 되게 밝기를 맞추고, 길쭉한 것은 가로로 눕힌다.
+# 갈래: 붓 자국은 후보 폴더에, 얼룩·번짐·튄 자국은 splatters/ 에 둔다 (눈으로 보고 갈랐다).
+PACK_PAGE = "https://opengameart.org/content/100-grunge-brushstrokes-and-splatters-set"
+PACK_STROKES = set(range(0, 44)) | {75, 77}          # 붓 자국인 것. 나머지는 얼룩·번짐
 
-셰이더의 붓 면(붓 자국 칸)에 쓸 붓 자국 그림의 **후보**다. 엔진은 아직 이 폴더를 읽지 않는다.
 
-- **고르는 법:** 별로인 `stroke_*.png`를 지운다. 남은 파일이 곧 목록이다. `_overview.png`는 한눈에 보는 묶음 그림이고 지워도 된다.
-- **형식:** 512 × 256, 8비트 흑백. 값 = 물감이 덮은 정도 (흰색 = 물감, 검정 = 빈 곳). 붓 자국은 가로로 누워 있고 타일 가운데에 있다. 색은 없다.
-- **모두 실제 붓 자국이다.** 화가 {artist}가 위키미디어 공용에 {license}(퍼블릭 도메인 기증)로 올린 구아슈·수채 그림 7장에서 잘랐다. 표시 의무는 없지만 출처를 남긴다.
+def lie_flat(cov, min_ratio):
+    # 붓이 지나간 방향이 가로가 되게 돌린다. 돌려주는 값 = (돌린 그림, 돌린 각도)
+    #   먼저 붓털 결의 방향을 본다 (밝기가 가장 덜 변하는 방향 = 결을 따르는 방향). 넓적한 붓으로 짧게 그은 것은 모양의 긴 쪽이 결과 다르다.
+    #   결이 뚜렷하지 않으면(얼룩, 소용돌이) 모양의 긴 쪽을 보고, 그것도 뚜렷하지 않으면 돌리지 않는다.
+    sm = ndimage.gaussian_filter(cov, 1.5)
+    gy, gx = np.gradient(sm)
+    jxx, jxy, jyy = float((gx * gx).sum()), float((gx * gy).sum()), float((gy * gy).sum())
+    val, vec = np.linalg.eigh(np.array([[jxx, jxy], [jxy, jyy]]))
+    if (val[1] - val[0]) / max(val[1] + val[0], 1e-9) > 0.15:
+        axis = vec[:, 0]                                                  # 변화가 가장 작은 방향
+    else:
+        ys, xs = np.nonzero(cov > 0.1)
+        pts = np.stack([xs, ys], axis=1).astype(np.float64)
+        val, vec = np.linalg.eigh(np.cov((pts - pts.mean(axis=0)).T, aweights=cov[ys, xs]))
+        if np.sqrt(val[1] / max(val[0], 1e-9)) < min_ratio:
+            return cov, 0.0
+        axis = vec[:, 1]
+    ang = float(np.degrees(np.arctan2(axis[1], axis[0])))
+    ang = ang - 180 if ang > 90 else ang + 180 if ang < -90 else ang      # 덜 돌리는 쪽으로
+    return ndimage.rotate(cov, ang, reshape=True, order=1, mode="constant", cval=0.0), ang
+
+
+def pack(zip_path):
+    import io
+    import zipfile
+    z = zipfile.ZipFile(zip_path)
+    os.makedirs(os.path.join(OUT, "splatters"), exist_ok=True)
+    groups, lines = {"": [], "splatters": []}, []
+    for n in range(103):
+        im = Image.open(io.BytesIO(z.read("grunge_brushes/normal_opacity/brush%03d.png" % n))).convert("RGBA")
+        a = np.asarray(im.getchannel("A"), dtype=np.float32) / 255.0
+        cov = np.clip(a / max(np.percentile(a[a > 0.1], 92), 1e-3), 0, 1)       # 가장 짙은 곳을 흰색으로
+        sub = "" if n in PACK_STROKES else "splatters"
+        cov, ang = lie_flat(cov, 1.25 if sub == "" else 1.6)
+        rows, cols = np.nonzero(cov > 0.04)
+        cov = cov[rows.min():rows.max() + 1, cols.min():cols.max() + 1]
+        name = "grunge_%03d.png" % n
+        s = save_tile(cov, os.path.join(OUT, sub, name))
+        groups[sub].append(os.path.join(OUT, sub, name))
+        lines.append("| `%s` | `brush%03d.png` | %s | %d × %d | %.2f | %s |" % ((sub + "/" if sub else "") + name, n, "붓 자국" if sub == "" else "얼룩·번짐",
+                                                                              im.width, im.height, s, "%.0f°" % ang if ang else "—"))
+        print(name, sub or "(붓 자국)", im.size, "배율 %.2f" % s)
+    overview(groups[""], os.path.join(OUT, "_overview_grunge.png"), cols=5)
+    overview(groups["splatters"], os.path.join(OUT, "splatters", "_overview.png"), cols=6)
+    text = LIST_PACK.format(strokes=len(groups[""]), splats=len(groups["splatters"]), table="\n".join(lines), page=PACK_PAGE)
+    open(os.path.join(OUT, "list_grunge.md"), "w", encoding="utf-8", newline="\n").write(text)
+
+
+LIST_PAINT = """# stroke_* — 그림에서 잘라 낸 붓 자국 ({count}개)
+
+화가 {artist}가 위키미디어 공용에 {license}(퍼블릭 도메인 기증)로 올린 구아슈·수채 그림 7장에서 잘랐다.
+
 - **가공:** 붓 자국을 가로로 눕히고, 종이색에서 붓 자국 색으로 얼마나 갔는지를 값으로 바꿨다. 색이 다른 옆 붓 자국은 걸러 냈다.
-  다른 붓 자국과 이어져 끝이 없는 쪽은 붓이 들린 것처럼 다듬었다 (아래 표의 "끝"). 그 끝은 그림 그대로가 아니다.
-- **다시 만들기:** `python tools/make_brush_strokes.py <받아 둔 그림 폴더>`. 지운 파일도 다시 생기므로, 추린 뒤에는 스크립트의 `STROKES`에서도 그 줄을 뺀다.
-
-## 목록 ({count}개)
+  다른 붓 자국과 이어져 끝이 없는 쪽은 붓이 들린 것처럼 다듬었다 (표의 "끝"). 그 끝은 그림 그대로가 아니다.
+- **다시 만들기:** `python tools/make_brush_strokes.py paint <받아 둔 그림 폴더>`
 
 | 파일 | 그림 | 자리 | 원본에서의 크기 (픽셀) | 배율 | 끝 |
 |---|---|---|---|---|---|
@@ -240,4 +293,28 @@ README = """# 붓 자국 텍스처 후보
 {sources}
 """
 
-main()
+LIST_PACK = """# grunge_* — 붓 자국 묶음에서 온 것 (붓 자국 {strokes}개, 얼룩·번짐 {splats}개)
+
+OpenGameArt의 "100 grunge brushstrokes and splatters set" (`grunge_brushes.zip`, 103장)을 바꾼 것이다. 수채 붓 자국과 얼룩을 스캔한 그림이다.
+
+- **출처:** {page}
+- **라이선스:** 그 페이지의 표기를 따른다. 검색 결과에는 CC0로 나온다. 페이지가 자동 접근을 막아 이 목록을 만든 쪽(Claude)은 페이지를 직접 읽지 못했고, 압축 파일 안에는 라이선스 글이 없다. **배포 전에 페이지에서 한 번 확인할 것.**
+- **가공:** 묶음의 `normal_opacity` 판(물감의 짙고 옅음이 남아 있다)의 알파를 값으로 썼다. 가장 짙은 곳이 흰색이 되게 밝기를 맞추고, 길쭉한 것은 가로로 눕혔다 (표의 "돌린 각도").
+- **갈래:** 붓 자국은 이 폴더에, 얼룩·번짐·튄 자국은 `splatters/`에 두었다. 눈으로 보고 가른 것이라, 옮기고 싶은 것은 옮기면 된다.
+- **다시 만들기:** `python tools/make_brush_strokes.py pack <grunge_brushes.zip>`
+
+| 파일 | 묶음 안의 이름 | 갈래 | 원본 크기 (픽셀) | 배율 | 돌린 각도 |
+|---|---|---|---|---|---|
+{table}
+
+"배율"은 원본을 타일에 맞추느라 곱한 값이다. 1보다 큰 것은 원본보다 키운 것이라 조금 흐리다.
+"""
+
+OUT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Assets", "Textures", "BrushStrokes"))
+
+if len(sys.argv) == 3 and sys.argv[1] in ("paint", "pack"):
+    os.makedirs(OUT, exist_ok=True)
+    (paint if sys.argv[1] == "paint" else pack)(sys.argv[2])
+    print("saved", OUT)
+else:
+    sys.exit("python tools/make_brush_strokes.py paint <받아 둔 그림 폴더>  |  pack <grunge_brushes.zip>")
