@@ -16,6 +16,8 @@
 
 - Visual Studio 2026 (도구 집합 v145), C++20, DirectX 12, x64. 외부 라이브러리 없음 (Windows SDK만).
 - `Im-a-Witch.slnx`를 VS에서 열거나 `build.cmd [Debug|Release]`.
+  - **VS 2026으로 연다.** VS 2022가 같이 깔려 있으면 `.slnx`를 더블클릭했을 때 2022로 열릴 수 있다. 2022에는 v145가 없어 빌드되지 않는다.
+  - 시작 프로젝트는 **Game** (`Witch.exe`)이다. 솔루션 파일의 첫 프로젝트라 처음 열면 Game으로 잡힌다. Engine(정적 라이브러리)으로 잡혀 있으면 실행할 때 "올바른 Win32 응용 프로그램이 아닙니다"가 뜬다 → 솔루션 탐색기에서 Game을 오른쪽 클릭해 "시작 프로젝트로 설정".
 - 결과: `bin\<구성>\Witch.exe`. 셰이더(HLSL, 셰이더 모델 6.6)는 빌드 때 DXC로 컴파일되어 `bin\<구성>\Shaders\`에 놓인다.
 - 셰이더만 고쳤을 때: `tools\compile_shaders.cmd bin\Release\Shaders Release`.
 - 에셋은 `Assets\`에서 읽는다. 실행 파일 옆에 없으면 위 폴더들에서 찾는다 (개발 중에는 저장소 루트의 `Assets\`).
