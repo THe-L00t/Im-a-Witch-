@@ -77,7 +77,14 @@ VSOut Transform(uint vid, uint iid)
     // 물체 번호: 프레임 업로드 영역 안의 인스턴스 순번을 섞어 14비트로 (0은 지형·물). 뼈대 캐릭터의 부위들은 같은 번호를 쓴다.
     o.oid = max(((gDraw.instanceByteOffset / INSTANCE_STRIDE + iid) * 2654435761u) >> 18, 1u);
     // 무늬 어긋남: 개체 위치로 만든 값. 뼈대 캐릭터는 0 — 걸어 다녀도 무늬가 몸에서 흐르지 않게.
+    // 바람에 도는 가지 묶음(DRAW_REST_ORIGIN)은 서 있는 자세의 원점을 따로 받아 쓴다. 이번 프레임 행렬의 원점은 붙는 점을 축으로
+    // 돌면서 매 프레임 조금씩 바뀌는데, 그 값으로 난수를 뽑으면 껍질 얼룩과 잎 무늬가 프레임마다 통째로 바뀐다 (2026-12-14에 고침).
     float3 origin = float3(r0.w, r1.w, r2.w);
+    if (gDraw.flags & DRAW_REST_ORIGIN)
+    {
+        ByteAddressBuffer ob = ResourceDescriptorHeap[gFrame.instanceBufferIndex];
+        origin = asfloat(ob.Load3(gDraw.originByteOffset + iid * ORIGIN_STRIDE));
+    }
     o.ioff = (gDraw.flags & DRAW_SKINNED) ? 0.0.xxx
            : frac(sin(float3(dot(origin, float3(12.9898, 78.233, 37.719)), dot(origin, float3(39.346, 11.135, 83.155)),
                              dot(origin, float3(73.156, 52.235, 9.151)))) * 43758.5453) * 37.0;

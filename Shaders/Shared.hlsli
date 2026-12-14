@@ -37,6 +37,7 @@ namespace witch::gpu
 // 그리기 플래그 (DrawConstants.flags, 재질 플래그와 함께 씀)
 #define DRAW_SKINNED      0x100 // 뼈대 변형 (bonesByteOffset에 3x4 행렬들)
 #define DRAW_SWAY         0x200 // 바람에 기울인 풀·꽃: 인스턴스 행렬에 전단이 들어 있다 → 법선은 역전치로 옮긴다
+#define DRAW_REST_ORIGIN  0x400 // 바람에 도는 가지 묶음: 무늬 어긋남을 서 있는 자세의 원점으로 만든다 (originByteOffset에 인스턴스마다 float4)
 
 // 그림자 맵 크기
 #define SHADOW_MAP_SIZE 4096
@@ -144,7 +145,7 @@ struct DrawConstants
     uint bonesByteOffset;       // 업로드 영역 안 뼈 행렬 시작 (DRAW_SKINNED)
     uint pass;                  // 후처리 단계 번호 등
     uint source2;               // 후처리: 두 번째 원본 텍스처 번호
-    uint pad1;
+    uint originByteOffset;      // 업로드 영역 안 '서 있는 자세의 원점' 시작 (DRAW_REST_ORIGIN, 인스턴스마다 ORIGIN_STRIDE)
 };
 
 struct GpuVertex                // 40바이트
@@ -184,6 +185,8 @@ struct GpuMaterial              // 셰이딩목업 lib4.py toon()의 인자 + �
 #define INSTANCE_STRIDE 48
 // 뼈 행렬도 같은 3x4 배치
 #define BONE_STRIDE 48
+// 서 있는 자세(바람이 불기 전)의 인스턴스 원점: float4 하나 (xyz. w는 쓰지 않음)
+#define ORIGIN_STRIDE 16
 
 #ifdef __cplusplus
 }

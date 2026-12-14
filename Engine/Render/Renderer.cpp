@@ -478,16 +478,16 @@ namespace witch
         m_meshWind[mesh] = wind;
     }
 
-    bool Renderer::FrameRows(const Instance& in, XMFLOAT4* out) const
+    uint32_t Renderer::FrameRows(const Instance& in, XMFLOAT4* out) const
     {
         if (m_wind.Active() && in.mesh < m_meshWind.size())
         {
             const MeshWind& w = m_meshWind[in.mesh];
-            if (w.kind == MeshWind::Shear) { m_wind.ShearRows(in.rows, w.flex, out); return true; }
-            if (w.kind == MeshWind::Branch) { m_wind.BranchRows(in.rows, w, out); return false; }
+            if (w.kind == MeshWind::Shear) { m_wind.ShearRows(in.rows, w.flex, out); return DRAW_SWAY; }
+            if (w.kind == MeshWind::Branch) { m_wind.BranchRows(in.rows, w, out); return DRAW_REST_ORIGIN; }
         }
         memcpy(out, in.rows, INSTANCE_STRIDE);
-        return false;
+        return 0;
     }
 
     uint32_t Renderer::AddTexture(const TextureData& data)
@@ -784,25 +784,33 @@ namespace witch
         // 이번 프레임의 행렬: 바람에 움직이는 식물은 여기서 움직인 행렬을 받는다. CPU 쪽 사본(m_visibleRows)은 레이 트레이싱 장면이 다시 쓴다
         // (업로드 영역은 읽기가 느린 메모리라 거기서 되읽지 않는다).
         auto t = m_device->AllocateTransient(UINT64(m_visible.size()) * INSTANCE_STRIDE, 16);
+        // 서 있는 자세(바람이 불기 전)의 원점도 인스턴스마다 올린다. 바람에 도는 가지 묶음은 개체마다의 무늬 어긋남을 이 값으로 만든다 (Mesh.hlsl).
+        // 이번 프레임 행렬의 원점은 돌면서 매 프레임 조금씩 바뀌어서, 그 값으로 난수를 뽑으면 껍질 얼룩과 잎 무늬가 프레임마다 통째로 바뀐다.
+        static_assert(sizeof(XMFLOAT4) == ORIGIN_STRIDE, "서 있는 자세의 원점은 float4 하나");
+        auto ot = m_device->AllocateTransient(UINT64(m_visible.size()) * ORIGIN_STRIDE, 16);
         m_visibleRows.resize(m_visible.size() * 3);
+        m_restOrigins.resize(m_visible.size());
         for (size_t i = 0; i < m_visible.size(); ++i)
         {
             const Instance* in = m_visible[i];
-            const bool sheared = FrameRows(*in, &m_visibleRows[i * 3]);
+            const uint32_t moved = FrameRows(*in, &m_visibleRows[i * 3]);
+            m_restOrigins[i] = { in->rows[0].w, in->rows[1].w, in->rows[2].w, 0.0f };
             if (m_batches.empty() || (m_batches.back().flags & DRAW_SKINNED) || m_batches.back().mesh != in->mesh || m_batches.back().material != in->material)
             {
                 DrawBatch b{};
                 b.mesh = in->mesh;
                 b.material = in->material;
-                b.flags = m_materials[in->material].flags | (sheared ? DRAW_SWAY : 0u);
+                b.flags = m_materials[in->material].flags | moved;
                 b.instanceByteOffset = static_cast<uint32_t>(t.offset + i * INSTANCE_STRIDE);
                 b.instanceCount = 0;
                 b.bonesByteOffset = 0;
+                b.originByteOffset = static_cast<uint32_t>(ot.offset + i * ORIGIN_STRIDE);
                 m_batches.push_back(b);
             }
             ++m_batches.back().instanceCount;
         }
         memcpy(t.cpu, m_visibleRows.data(), m_visible.size() * INSTANCE_STRIDE);
+        memcpy(ot.cpu, m_restOrigins.data(), m_visible.size() * ORIGIN_STRIDE);
     }
 
     void Renderer::ComputeShadowMatrix(const SceneView& view, XMFLOAT4X4& out, float& texelWorld) const
@@ -841,7 +849,7 @@ namespace witch
                                      : (b.flags & MATERIAL_SOLID) ? m_psoMeshSolid.Get() : m_psoMesh.Get();
             if (pso != current) { cl->SetPipelineState(pso); current = pso; }
             const MeshHandle& m = m_meshes[b.mesh];
-            gpu::DrawConstants dc{ m.vertexOffset, b.instanceByteOffset, b.material, b.flags, b.bonesByteOffset, 0, 0, 0 };
+            gpu::DrawConstants dc{ m.vertexOffset, b.instanceByteOffset, b.material, b.flags, b.bonesByteOffset, 0, 0, b.originByteOffset };
             cl->SetGraphicsRoot32BitConstants(0, sizeof(dc) / 4, &dc, 0);
             cl->DrawIndexedInstanced(m.indexCount, b.instanceCount, m.indexOffset, 0, 0);
             ++m_stats.drawCalls;

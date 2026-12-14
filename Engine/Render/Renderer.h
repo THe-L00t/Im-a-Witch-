@@ -177,6 +177,7 @@ namespace witch
             uint32_t mesh, material, flags;
             uint32_t instanceByteOffset, instanceCount;
             uint32_t bonesByteOffset;
+            uint32_t originByteOffset;   // 서 있는 자세의 원점들 (DRAW_REST_ORIGIN일 때만 읽는다)
         };
 
         struct Target
@@ -205,8 +206,9 @@ namespace witch
         };
 
         void BuildBatches(const SceneView& view);
-        // 이번 프레임의 인스턴스 행렬을 out(3행)에 쓴다: 바람에 움직이는 메시는 움직인 행렬, 그 밖은 그대로. 전단이 들었으면 true.
-        bool FrameRows(const Instance& in, DirectX::XMFLOAT4* out) const;
+        // 이번 프레임의 인스턴스 행렬을 out(3행)에 쓴다: 바람에 움직이는 메시는 움직인 행렬, 그 밖은 그대로.
+        // 돌려주는 값 = 그 묶음에 얹을 그리기 플래그: 전단이 들었으면 DRAW_SWAY, 붙는 점에서 돌았으면 DRAW_REST_ORIGIN, 그대로면 0.
+        uint32_t FrameRows(const Instance& in, DirectX::XMFLOAT4* out) const;
         void ComputeShadowMatrix(const SceneView& view, DirectX::XMFLOAT4X4& out, float& texelWorld) const;
         void DrawBatches(ID3D12GraphicsCommandList* cl, bool shadowPass);
         void DrawTerrain(ID3D12GraphicsCommandList* cl, bool shadowPass);
@@ -289,6 +291,7 @@ namespace witch
         std::vector<const Instance*> m_casters, m_gatherTemp, m_rtInstances;
         // 이번 프레임의 인스턴스 행렬 (인스턴스마다 3행). 화면과 레이 트레이싱 장면이 같은 것을 쓴다.
         std::vector<DirectX::XMFLOAT4> m_visibleRows, m_casterRows, m_rtRows;
+        std::vector<DirectX::XMFLOAT4> m_restOrigins;   // 보이는 인스턴스마다 서 있는 자세의 원점 (바람에 도는 가지 묶음의 무늬 어긋남용)
         std::vector<MeshWind>        m_meshWind;   // 메시 번호별
         WindField                    m_wind;
         std::vector<DrawBatch>       m_casterBatches;
