@@ -384,13 +384,22 @@ namespace witch
     }
 
     // ────────────────────────────────────────────────────────────── 품질 단계 (목표 프레임 지키기)
-    // 단계가 내려갈수록 가볍다. 먼저 AO 레이를 줄이고 (그림이 가장 덜 달라진다), 그다음 내부 해상도를 낮춘다.
-    // 잰 값 (2026-12-12, RTX 4070 노트북, FHD): 0단계 12.9ms, 1단계 9.7ms, 2단계 8.2ms. 3~5단계는 기술/프레임워크_보고서.md.
+    // 단계가 내려갈수록 가볍다. 내부 해상도를 낮추고, 낮은 단계에서는 AO 레이도 줄인다.
+    // AO 레이는 가장 좋은 단계에서 설정값(RenderSettings.aoRays, 기본 4개) 그대로이고, 단계마다 그 비율만큼 쏜다 (4 · 4 · 3 · 2개).
+    //   16 · 8 · 4개로 줄여 가던 앞의 세 단계는 하나로 합쳤다 (사용자 지시 2026-12-14: "4개로 내려").
+    //   16개와 4개의 화면이 정지 화면에서도 움직이는 화면에서도 구분되지 않았다 (기술/그림자_AO.md §4).
+    // 잰 값은 기술/프레임워크_보고서.md §6.
     namespace
     {
-        struct QualityTier { float scale; uint32_t aoRays; };
-        const QualityTier kQuality[] = { { 1.00f, 16 }, { 1.00f, 8 }, { 1.00f, 4 }, { 0.85f, 4 }, { 0.75f, 3 }, { 0.67f, 2 } };
+        struct QualityTier { float scale; float aoRays; };   // 내부 해상도 배율, AO 레이 수의 비율
+        const QualityTier kQuality[] = { { 1.00f, 1.00f }, { 0.85f, 1.00f }, { 0.75f, 0.75f }, { 0.67f, 0.50f } };
         constexpr int kQualityCount = int(std::size(kQuality));
+
+        // 그 단계에서 픽셀마다 쏘는 AO 레이 수 (설정값이 0이면 AO를 끈 것이므로 0 그대로)
+        uint32_t TierAoRays(uint32_t rays, int level)
+        {
+            return rays == 0 ? 0u : std::max(1u, uint32_t(float(rays) * kQuality[level].aoRays + 0.5f));
+        }
     }
 
     void Renderer::ApplyRenderSize()
@@ -442,7 +451,7 @@ namespace witch
         if (level != m_quality)
         {
             LogLine(L"[render] 품질 단계 %d → %d (평균 프레임 %.1f ms, 목표 %.1f ms) — AO 레이 %u개, 내부 해상도 %.0f%%",
-                    m_quality, level, m_frameEma, settings.targetFrameMs, std::min(settings.aoRays, kQuality[level].aoRays), kQuality[level].scale * 100.0f);
+                    m_quality, level, m_frameEma, settings.targetFrameMs, TierAoRays(settings.aoRays, level), kQuality[level].scale * 100.0f);
             m_quality = level;
             m_settleFrames = 60;
             m_overFrames = 0;
@@ -987,7 +996,7 @@ namespace witch
         f.rayTraced = m_rt && s.useRayTracing;
         fc.tlasIndex = m_rt ? m_rtScene.TlasSrv() : 0;
         fc.rayTracing = f.rayTraced ? 1u : 0u;
-        fc.aoRays = std::min(s.aoRays, kQuality[m_quality].aoRays);
+        fc.aoRays = TierAoRays(s.aoRays, m_quality);
         fc.groundMaterial = m_matGround;
         fc.sectionMaterial = m_matSection;
         fc.waterMaterial = m_matWater;

@@ -62,7 +62,7 @@
 | `--time <시>`, `--time-speed <배>` | 시작 시각, 시간 흐름 배율 |
 | `--pos x,z`, `--walk-to x,z`, `--anim <이름>`, `--anim-time <초>` | 주인공 위치, 그 자리까지 걷기, 동작 고정 |
 | `--pitch`, `--distance`, `--fov`, `--yaw-step`, `--yaw-deg`, `--look x,z`, `--target-height`, `--lock-cube x,z` | 카메라와 큐브 |
-| `--no-rt`, `--ao-rays <N>`, `--quality <N>`, `--target-fps <N>` | 레이 트레이싱 끔, AO 레이 수, 품질 단계 고정, 목표 프레임 (0 = 자동 조절 끔) |
+| `--no-rt`, `--ao-rays <N>`, `--quality <N>`, `--target-fps <N>` | 레이 트레이싱 끔, AO 레이 수 (기본 4), 품질 단계 고정 (0~3), 목표 프레임 (0 = 자동 조절 끔) |
 | `--style painterly`, `--stroke`, `--edge-light`, `--hand-line`, `--sky-paint`, `--stars`, `--no-crease` | 아케인풍 칠의 항목별 세기 (0 = 끔) |
 | `--stroke-tex 0` | 붓 자국 그림 끔 — 붓 면을 이전처럼 각진 칸으로 칠한다 (비교용) |
 | `--beams <세기>` | 숲의 빛줄기 세기 고정 (0 = 끔. 없으면 숲 연출대로) |
