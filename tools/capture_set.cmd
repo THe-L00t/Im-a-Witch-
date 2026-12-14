@@ -29,17 +29,20 @@ if not "%~1"=="" (
   shift
   goto args
 )
-set "BASE=--time %HOUR% --yaw-step 7 --pos 0.35,-0.55 --pitch 35 --distance 21 --lock-cube 0,0"
+set "BASE=--time %HOUR% --yaw-step 7 --pos 0.35,-0.55 --pitch 35 --lock-cube 0,0"
 set ERR=0
 
 rem name    camera (--look moves the aim point from the cube center, smaller --fov = closer)
-call :shot hero   "--fov 28.4"
-call :shot bridge "--fov 7 --look 2.5,-2.0"
-call :shot witch  "--fov 6 --look 0.35,-0.55 --target-height 0.8"
-call :shot house  "--fov 13 --look 1.6,2.6 --target-height 1.3"
-call :shot fence  "--fov 9 --look -2.0,-1.5"
-call :shot oak    "--fov 9 --look -1.5,1.5"
-call :shot meadow "--fov 7 --look -2.4,-2.6"
+rem The cube covers 18.8 m since 2026-12-14 (kCubeScale 2.35 in Engine/Render/Diorama.h).
+rem   hero      = whole cube: distance 21 * 2.35, default aim height.
+rem   close-ups = same views as before the change: distance 21, aim height given explicitly (the default was 0.6).
+call :shot hero   "--distance 49.35 --fov 28.4"
+call :shot bridge "--distance 21 --fov 7 --look 2.5,-2.0 --target-height 0.6"
+call :shot witch  "--distance 21 --fov 6 --look 0.35,-0.55 --target-height 0.8"
+call :shot house  "--distance 21 --fov 13 --look 1.6,2.6 --target-height 1.3"
+call :shot fence  "--distance 21 --fov 9 --look -2.0,-1.5 --target-height 0.6"
+call :shot oak    "--distance 21 --fov 9 --look -1.5,1.5 --target-height 0.6"
+call :shot meadow "--distance 21 --fov 7 --look -2.4,-2.6 --target-height 0.6"
 
 if not "!ERR!"=="0" exit /b 1
 echo 7 captures saved: %OUT%

@@ -6,7 +6,8 @@
 // 그동안 게임 시계와 동작은 멈춰 있다 (이 씬의 OnUpdate가 불리지 않으므로).
 //
 // 자동 확인용 실행 인자:
-//   --time 10.7 --yaw-step 7 --pos 0.35,-0.55 --pitch 35 --distance 21 --fov 28.4 --lock-cube 0,0
+//   --time 10.7 --yaw-step 7 --pos 0.35,-0.55 --pitch 35 --distance 49.35 --fov 28.4 --lock-cube 0,0
+//     (큐브 전체가 보이는 전경. 거리 49.35 = 큐브를 넓히기 전의 21 × kCubeScale)
 //   --time-speed 240 (시간 흐름 배율: 240이면 하루가 2.5초)
 //   --yaw-deg 20 --target-height 1.0 --look 0.5,0.2 (근접 캡처)
 //   --anim idle|walk|gather|talk --anim-time 0.9 (그 자세로 멈춤)

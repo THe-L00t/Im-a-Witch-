@@ -65,7 +65,9 @@ float CellDistance(float2 p)
 float3 StrataColor(float3 wp, float along)
 {
     float zz = wp.y + (Fbm3(wp * 1.6, 3) - 0.5) * 2.0 * 0.35;
-    float f = saturate((zz - gFrame.cubeMin.y) / 2.75);
+    // 띠의 자리는 큐브 깊이에 대한 비율이다 (깊이 2.4m일 때 2.75m에 걸쳐 여섯 띠). 큐브가 담는 범위를 넓혀도 단면에 띠가 같은 자리에 놓인다.
+    // 띠 경계의 굴곡(위 줄)과 자갈은 세계의 크기 그대로다 → 큐브가 넓어지면 다른 물체처럼 작게 보인다.
+    float f = saturate((zz - gFrame.cubeMin.y) / (gFrame.sectionDepth * (2.75 / 2.4)));
     // 층 경계: 딱 끊지 않고 좁은 폭으로 넘어간다 (폭은 화면 1픽셀 이상)
     float s = max(0.008, 0.7 * fwidth(f));
     float3 c = Hex(0x6E675F);

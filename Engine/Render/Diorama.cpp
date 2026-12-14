@@ -65,7 +65,8 @@ namespace witch
 
     XMMATRIX DioramaCamera::Projection(float aspect) const
     {
-        return XMMatrixPerspectiveFovLH(XMConvertToRadians(fovYDeg), aspect, 0.5f, 200.0f);
+        // 가까운 면·먼 면도 큐브와 같은 배율로 둔다 (깊이 버퍼의 정밀도가 큐브를 넓히기 전과 같다)
+        return XMMatrixPerspectiveFovLH(XMConvertToRadians(fovYDeg), aspect, 0.5f * kCubeScale, 200.0f * kCubeScale);
     }
 
     XMFLOAT2 DioramaCamera::Forward() const { return { std::sin(m_yaw), std::cos(m_yaw) }; }
